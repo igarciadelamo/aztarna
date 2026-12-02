@@ -21,4 +21,5 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=3s \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"
 # --no-access-log: no IP logs (privacy rule, PRODUCT.md §3).
-CMD ["uvicorn", "aztarna.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+# --workers 1: the weather cache and hourly budget live in memory (backend/README.md § Scaling).
+CMD ["uvicorn", "aztarna.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--workers", "1"]
