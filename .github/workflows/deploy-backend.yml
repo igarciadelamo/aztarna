@@ -1,7 +1,10 @@
 name: deploy-backend
 
 # Deploys an already published image. Run it from the Actions UI after `backend.yml` has pushed
-# the image for a `main` commit, or push a `deploy/*` tag to deploy that commit.
+# the image for a `main` commit, or push a `deploy/*` tag. A tag deploys the backend image as it
+# was at the tagged commit: it resolves to the last commit on the first-parent history that
+# touched the paths `backend.yml` builds from, so tagging a commit that only changed `android/`
+# still deploys the backend it contained.
 # See backend/README.md § Deployment.
 
 on:
@@ -35,18 +38,32 @@ jobs:
     environment: production
     timeout-minutes: 10
     steps:
+      # The tag rule below walks the history, so it needs the whole history: a shallow checkout
+      # makes the boundary commit look like it touched every path and resolves the wrong sha.
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
       - name: Resolve the image tag
         id: tag
         env:
           INPUT_TAG: ${{ inputs.image_tag }}
         run: |
-          # workflow_dispatch: the input; tag push: the image built for the tagged commit.
           if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            # The input is a tag that already exists in GHCR.
             echo "tag=${INPUT_TAG:-latest}" >> "$GITHUB_OUTPUT"
           else
-            echo "tag=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            # A deploy/* tag: the image published for the last commit that touched the paths
+            # backend.yml builds from. --first-parent is required: backend.yml builds the image
+            # for the merge commit, not for the commits on the PR branch.
+            tag_sha=$(git rev-parse HEAD)
+            image_sha=$(git log -1 --first-parent --format=%H -- backend .github/workflows/backend.yml)
+            if [ -z "$image_sha" ]; then
+              echo "::error::no commit touching backend/ in the first-parent history of $tag_sha; nothing to deploy" >&2
+              exit 1
+            fi
+            echo "tag $tag_sha -> image $image_sha"
+            echo "tag=$image_sha" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Set up SSH
