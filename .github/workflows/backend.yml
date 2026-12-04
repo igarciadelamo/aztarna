@@ -32,7 +32,8 @@ jobs:
       - run: make lint
       - run: make test
 
-  # Builds the image on every PR; on main also pushes it to GHCR. Deploy is a later step.
+  # Builds the image on every PR; on main also pushes it to GHCR. Deploy is
+  # `.github/workflows/deploy-backend.yml`, run by hand.
   image:
     needs: test
     runs-on: ubuntu-latest

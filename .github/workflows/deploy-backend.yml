@@ -1,0 +1,115 @@
+name: deploy-backend
+
+# Deploys an already published image. Run it from the Actions UI after `backend.yml` has pushed
+# the image for a `main` commit, or push a `deploy/*` tag to deploy that commit.
+# See backend/README.md § Deployment.
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Image tag to deploy (`latest`, or the full sha pushed by backend.yml)"
+        required: false
+        default: latest
+  push:
+    tags: ["deploy/*"]
+
+permissions:
+  contents: read
+  packages: read # the job's GITHUB_TOKEN pulls the private GHCR package; nothing is stored on the host
+
+concurrency:
+  group: deploy-backend
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/igarciadelamo/aztarna-backend
+  PUBLIC_URL: https://aztarna.igarciadelamo.es
+  CONTAINER: aztarna
+  HOST_DATA_DIR: /srv/aztarna/data
+  ENV_FILE: /srv/aztarna/aztarna.env
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Resolve the image tag
+        id: tag
+        env:
+          INPUT_TAG: ${{ inputs.image_tag }}
+        run: |
+          # workflow_dispatch: the input; tag push: the image built for the tagged commit.
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "tag=${INPUT_TAG:-latest}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up SSH
+        env:
+          SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          HOST: ${{ secrets.SSH_HOST }}
+          USER: ${{ secrets.SSH_USER }}
+          PORT: ${{ secrets.SSH_PORT }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+          {
+            echo "SSH_HOST=$HOST"
+            echo "SSH_USER=$USER"
+            echo "SSH_PORT=${PORT:-22}"
+          } >> "$GITHUB_ENV"
+
+      - name: Log in to GHCR on the host
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ssh -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" \
+            docker login ghcr.io --username "${{ github.actor }}" --password-stdin <<< "$GH_TOKEN"
+
+      - name: Pull and restart the container
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          ssh -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" bash -s <<EOF
+          set -euo pipefail
+          # Fail before touching the running container if the host is not provisioned.
+          test -f "$ENV_FILE" || { echo "missing $ENV_FILE (README § Deployment)" >&2; exit 1; }
+          test -d "$HOST_DATA_DIR" || { echo "missing $HOST_DATA_DIR (README § Deployment)" >&2; exit 1; }
+          docker pull "$IMAGE:$TAG"
+          # Recreate (not restart) so the new image and env file take effect; a few seconds of downtime.
+          docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+          docker run -d \
+            --name "$CONTAINER" \
+            --restart unless-stopped \
+            -p 127.0.0.1:8000:8000 \
+            -v "$HOST_DATA_DIR:/data" \
+            --env-file "$ENV_FILE" \
+            "$IMAGE:$TAG"
+          EOF
+
+      - name: Log out of GHCR on the host
+        if: always()
+        run: ssh -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" docker logout ghcr.io || true
+
+      - name: Wait for a healthy /health
+        run: |
+          for _ in $(seq 1 20); do
+            body=$(curl -fsS --max-time 5 "$PUBLIC_URL/health" 2>/dev/null || true)
+            status=$(printf '%s' "$body" | jq -r '.status // empty' 2>/dev/null || true)
+            if [ "$status" = "ok" ]; then
+              echo "$body"
+              exit 0
+            fi
+            sleep 6
+          done
+          echo "::error::$PUBLIC_URL/health did not return status=ok (last body: ${body:-no response})"
+          exit 1

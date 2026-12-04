@@ -69,6 +69,7 @@ No other routes are planned.
     backend/
     ├── pyproject.toml, uv.lock, .python-version
     ├── Dockerfile, .dockerignore
+    ├── deploy/              # production nginx vhost + rate limit (README § Deployment)
     ├── aztarna/
     │   ├── dev.html         # Local dev console served at /dev (make run only)
     │   ├── main.py          # FastAPI app, all routes, startup (TLE warm-up)
@@ -143,8 +144,9 @@ A single image built from a multi-stage `Dockerfile`:
    It runs `uv sync --locked --no-dev` and downloads the `de421.bsp` ephemeris into the image.
 2. **Runtime stage:** `python:3.13-slim` with only `.venv` and the code. Runs as a
    non-root user, exposes port `8000`, and has a `HEALTHCHECK` on `/health`.
-3. **Command:** `uvicorn aztarna.main:app --host 0.0.0.0 --port 8000 --no-access-log`.
-   `--no-access-log` enforces the privacy rule that no IP logs are kept (`PRODUCT.md` §3).
+3. **Command:** `uvicorn aztarna.main:app --host 0.0.0.0 --port 8000 --no-access-log --workers 1`.
+   `--no-access-log` enforces the privacy rule that no IP logs are kept (`PRODUCT.md` §3), and
+   `--workers 1` is explicit so nobody scales it out by accident (see [Scaling](#scaling)).
 
 ```
 make docker   # = docker build -t aztarna-backend . && docker run --rm -p 8000:8000 -v aztarna-data:/data aztarna-backend
@@ -157,15 +159,103 @@ Compose when a second service (e.g. Redis) appears.
 Runs on PRs and pushes to `main` that touch `backend/`:
 1. **test:** `uv sync --locked`, ephemeris (cached), `make lint`, `make test`.
 2. **image:** builds the Docker image. On `main` it also pushes
-   `ghcr.io/igarciadelamo/aztarna-backend:latest` and `:<sha>`. There is no deploy step yet.
+   `ghcr.io/igarciadelamo/aztarna-backend:latest` and `:<sha>`.
+
+Deploying is a separate workflow (`.github/workflows/deploy-backend.yml`) so it stays a manual
+decision, not a side effect of every merge. See [Deployment](#deployment-production).
+
+### Deployment (production)
+
+**Target:** Isidro's VM (Spanish provider), behind the nginx that already serves
+`igarciadelamo.es`. Public URL: **`https://aztarna.igarciadelamo.es`** — this is baked into the
+Android client, so treat it as final.
+
+One container, one volume, one port. nginx terminates TLS and publishes only the proxy; the
+container binds to `127.0.0.1:8000`, so Docker never opens the port past the firewall.
+
+**One-time host setup** (as a non-root user with Docker, e.g. `deploy`):
+
+```
+sudo mkdir -p /srv/aztarna/data
+sudo chown 1000:1000 /srv/aztarna/data      # the image runs as uid 1000
+sudo install -m 600 -o deploy -g deploy /dev/null /srv/aztarna/aztarna.env
+# then edit /srv/aztarna/aztarna.env:
+#   MIN_VERSION_CODE=1
+#   LATEST_VERSION_CODE=1
+```
+
+Firewall: 22, 80, 443. Nothing else.
+
+**DNS:** an `A` record for `aztarna.igarciadelamo.es` pointing at the same IP as the static site.
+
+**nginx + TLS:** copy the two files from [`deploy/`](deploy/) and bootstrap the certificate. Certbot
+needs the vhost answering on `:80` before it can validate, and nginx will not load a vhost whose
+certificate is missing, so the order matters:
+
+```
+sudo cp deploy/nginx-limit.conf /etc/nginx/conf.d/aztarna-limit.conf
+
+# 1. A minimal :80 vhost, only for the ACME challenge.
+sudo tee /etc/nginx/sites-available/aztarna >/dev/null <<'EOF'
+server { listen 80; server_name aztarna.igarciadelamo.es; location / { return 404; } }
+EOF
+sudo ln -sf /etc/nginx/sites-available/aztarna /etc/nginx/sites-enabled/aztarna
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot certonly --nginx -d aztarna.igarciadelamo.es
+
+# 2. The real vhost, now that the certificate exists.
+sudo cp deploy/nginx-site.conf /etc/nginx/sites-available/aztarna
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+Renewal is automatic (Certbot's systemd timer). The vhost keeps `access_log off` and
+`error_log ... crit`; `deploy/nginx-limit.conf` adds a per-IP `limit_req` in front of the API
+(issue #6). Both must survive any regeneration of the config.
+
+**GitHub setup:** an environment called `production` (add required reviewers there if the deploy
+should wait for approval) and these repository secrets:
+
+| Secret | Value |
+|---|---|
+| `SSH_HOST` | VM address |
+| `SSH_USER` | the deploy user |
+| `SSH_PRIVATE_KEY` | private key whose public half is in the deploy user's `authorized_keys` |
+| `SSH_KNOWN_HOSTS` | output of `ssh-keyscan <host>` (pins the host key) |
+| `SSH_PORT` | optional, defaults to `22` |
+
+No registry secret: the workflow logs in to GHCR over SSH with the job's own `GITHUB_TOKEN`
+(`packages: read`), pulls, and logs out again. The package stays private and the host stores no
+long-lived credential.
+
+**Deploying:**
+
+1. Merge to `main` and wait for `backend.yml` to push the image.
+2. Run **Actions → deploy-backend → Run workflow** and leave `image_tag` as `latest` (or pass the full
+   sha to pin a build).
+3. Alternatively push a `deploy/*` tag to deploy that commit.
+
+Either path pulls the image, recreates the container (a few seconds of downtime), and fails unless
+`https://aztarna.igarciadelamo.es/health` reports `"status": "ok"`.
+
+### Scaling
+
+**Stay at one instance and one worker.** The service is stateless per request but not per process:
+the TLE file lives on disk and the weather cache plus the hourly Open-Meteo budget live in memory
+(`weather.py`). A second replica would double the budget against the free tier and split the cache;
+a second worker would do the same within one container, which is why the image pins `--workers 1`.
+
+Upgrade path, when it is worth it: move the weather cache and the budget counter to Redis, put the
+TLE file in shared storage, then scale horizontally. Until then, deploy configs and any future
+orchestration must pin **1 replica × 1 worker**. Deploys recreate the single container; that is
+expected, not a bug.
+
 
 ### Release Checklist
-**Backend release** (once deploy exists, this is: merge to `main`, pull and restart on the VM):
-- [ ] CI is green on `main` and the image has been pushed to GHCR.
-- [ ] On the VM: `docker pull` the new tag and restart with the `/data` volume and the env vars below.
-- [ ] Reverse proxy has access logs **off** (privacy rule). The container already runs with `--no-access-log`.
-- [ ] `curl https://<host>/health` returns `"status": "ok"` within a few minutes (TLE downloaded).
-- [ ] Uptime monitor: keyword alert on `"degraded"` at `/health`.
+**Backend release:**
+- [ ] CI is green on `main` and `backend.yml` has pushed the image to GHCR.
+- [ ] Run **Actions → deploy-backend** with `image_tag: latest` (or the sha you want to pin).
+- [ ] The workflow exits green: it only passes when `/health` reports `"status": "ok"`.
+- [ ] Uptime monitor: keyword alert on `"degraded"` at `https://aztarna.igarciadelamo.es/health`.
 
 **Android release:**
 - [ ] After the new version is live on Play, bump `LATEST_VERSION_CODE` on the server (users get `SUGGEST_UPDATE`).
@@ -183,5 +273,8 @@ add it when we release often enough to need it.
 - [ ] About screen shows "Weather data by Open-Meteo.com" (CC BY 4.0 requirement).
 
 ### Open
-- **Hosting target:** Max's Hetzner VM or Isidro's VM (Spanish provider). Either works: Docker,
-  a persistent volume for `/data`, and access logs disabled at the reverse proxy.
+- **Response cache:** `GET /v1/sky-forecast` still recomputes every request. The proxy `limit_req`
+  caps a burst but not CPU; a short-TTL cache keyed by rounded coordinates is still pending
+  (issue #6).
+- **Uptime monitor:** not wired yet. Point an external keyword monitor at `/health` and alert on
+  `"degraded"`.
