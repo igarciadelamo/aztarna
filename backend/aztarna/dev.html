@@ -126,7 +126,7 @@ const WORD = {
   BRIGHTNESS: { VERY_BRIGHT: "very bright", BRIGHT: "bright", VISIBLE: "visible to the eye" },
   HEIGHT: { HIGH: "high overhead", MID: "halfway up", LOW: "low in the sky" },
   CONDITION: { CLEAR: "clear sky", PARTLY_CLOUDY: "partly cloudy", OVERCAST: "overcast" },
-  REASON: { GOOD_CONDITIONS: "clear", TOO_CLOUDY: "cloudy", WEATHER_UNKNOWN: "weather unknown" },
+  REASON: { GOOD_CONDITIONS: "clear", TOO_CLOUDY: "cloudy", WEATHER_UNKNOWN: "weather unknown", TOO_LOW: "too low", TOO_FAINT: "too faint", MOON_GLARE: "moon glare" },
 };
 const COMPASS = { N: "north", NNE: "north-northeast", NE: "northeast", ENE: "east-northeast", E: "east", ESE: "east-southeast", SE: "southeast", SSE: "south-southeast", S: "south", SSW: "south-southwest", SW: "southwest", WSW: "west-southwest", W: "west", WNW: "west-northwest", NW: "northwest", NNW: "north-northwest" };
 const title = (code) => code.toLowerCase().replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
