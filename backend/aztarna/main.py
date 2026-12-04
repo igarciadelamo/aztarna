@@ -1,6 +1,7 @@
 import json
 import os
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -8,7 +9,7 @@ from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
 
-from aztarna import tips, weather
+from aztarna import response_cache, tips, weather
 from aztarna.forecast import build_forecast
 from aztarna.models import AppVersionResponse, ForecastResponse, UpdateAction
 from aztarna.sources import SOURCES
@@ -74,7 +75,13 @@ def sky_forecast(
     lon: Annotated[float, Query(ge=-180, le=180)],
 ) -> ForecastResponse:
     # Re-round server-side: never trust the client to have done it (privacy, PRODUCT.md §3).
-    return build_forecast(round(lat, 1), round(lon, 1), SOURCES)
+    lat, lon = round(lat, 1), round(lon, 1)
+    cached = response_cache.get(lat, lon)
+    if cached is not None and response_cache.is_fresh(cached, datetime.now(UTC)):
+        return cached
+    response = build_forecast(lat, lon, SOURCES)
+    response_cache.put(lat, lon, response)
+    return response
 
 
 # Manual testing page, only when AZTARNA_DEV_UI=1 (set by `make run`); never in Docker/production.

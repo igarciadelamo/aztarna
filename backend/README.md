@@ -56,7 +56,7 @@ from `backend/uv.lock`, so their versions match `make lint`.
 
 | Route | Purpose |
 |---|---|
-| `GET /v1/sky-forecast?lat=&lon=` | The only product endpoint (`PRODUCT.md` §5). `400` on invalid coordinates. |
+| `GET /v1/sky-forecast?lat=&lon=` | The only product endpoint (`PRODUCT.md` §5). `400` on invalid coordinates. Responses are cached in memory for 5 min per rounded coordinate. |
 | `GET /v1/app-version?version_code=` | Update gate: returns `min_version_code`, `latest_version_code` and `action` (`FORCE_UPDATE` / `SUGGEST_UPDATE` / `NONE`). See `PRODUCT.md` §5. |
 | `GET /health` | Always `200` while serving. Returns `{"status": "ok" \| "degraded", "tle_age_hours", "weather_budget_left"}`. `degraded` means no CelesTrak download for 48 h or this hour's weather budget is spent; point an uptime monitor's keyword alert at it. |
 | `GET /dev` | **Local only** (`AZTARNA_DEV_UI=1`, set by `make run`; 404 in Docker): app concept preview plus dev panel (`aztarna/dev.html`). See Quick Start. |
@@ -287,8 +287,3 @@ add it when we release often enough to need it.
 
 **App (one-off):**
 - [ ] About screen shows "Weather data by Open-Meteo.com" (CC BY 4.0 requirement).
-
-### Open
-- **Response cache:** `GET /v1/sky-forecast` still recomputes every request. The proxy `limit_req`
-  caps a burst but not CPU; a short-TTL cache keyed by rounded coordinates is still pending
-  (issue #6).

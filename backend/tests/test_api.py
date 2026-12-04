@@ -3,9 +3,10 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
+from aztarna import response_cache
 from aztarna.forecast import build_forecast
 from aztarna.main import app
-from aztarna.models import Category, Geometry, SkyEvent, Timing
+from aztarna.models import Category, ForecastResponse, Geometry, SkyEvent, Timing, Tonight
 from aztarna.sources import satellites
 
 client = TestClient(app)
@@ -173,3 +174,54 @@ def test_next_worthwhile_points_past_cloudy_tonight():
     assert f.tonight.next_worthwhile_event_id == later_pass.id
     later = next(e for e in f.events if e.id == later_pass.id)
     assert (later.geometry.brightness_code, later.geometry.height_code) == ("VERY_BRIGHT", "HIGH")
+
+
+def forecast_response() -> ForecastResponse:
+    now = datetime.now(UTC)
+    return ForecastResponse(
+        generated_at=now,
+        valid_until=now + timedelta(hours=12),
+        tonight=Tonight(),
+        events=[],
+    )
+
+
+def test_sky_forecast_rounds_and_caches_repeated_requests(monkeypatch):
+    calls = []
+
+    def fake(lat, lon, sources):
+        calls.append((lat, lon))
+        return forecast_response()
+
+    monkeypatch.setattr("aztarna.main.build_forecast", fake)
+    for params in ({"lat": 40.44, "lon": -3.71}, {"lat": 40.41, "lon": -3.69}):
+        assert client.get("/v1/sky-forecast", params=params).status_code == 200
+    assert calls == [(40.4, -3.7)]
+    assert list(response_cache._cache) == [(40.4, -3.7)]
+
+
+def test_sky_forecast_recomputes_after_ttl(monkeypatch):
+    calls = []
+
+    def fake(lat, lon, sources):
+        calls.append((lat, lon))
+        return forecast_response()
+
+    monkeypatch.setattr("aztarna.main.build_forecast", fake)
+    monkeypatch.setattr(response_cache, "TTL_S", 0)
+    client.get("/v1/sky-forecast", params={"lat": 40.4, "lon": -3.7})
+    client.get("/v1/sky-forecast", params={"lat": 40.4, "lon": -3.7})
+    assert len(calls) == 2
+
+
+def test_sky_forecast_cache_stores_rounded_keys_and_logs_no_coordinates(monkeypatch, caplog):
+    class BrokenSource:
+        def events(self, *_):
+            raise RuntimeError("upstream down")
+
+    monkeypatch.setattr("aztarna.main.SOURCES", [BrokenSource()])
+    with caplog.at_level("ERROR"):
+        r = client.get("/v1/sky-forecast", params={"lat": 40.44, "lon": -3.71})
+    assert r.status_code == 200
+    assert list(response_cache._cache) == [(40.4, -3.7)]
+    assert "40.44" not in caplog.text and "-3.71" not in caplog.text
