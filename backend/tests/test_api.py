@@ -1,11 +1,21 @@
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
+from aztarna import main
 from aztarna.forecast import build_forecast
 from aztarna.main import app
-from aztarna.models import Category, Geometry, SkyEvent, Timing
+from aztarna.models import (
+    Category,
+    ForecastResponse,
+    Geometry,
+    NormalizedSkyEvent,
+    SkyEvent,
+    Timing,
+    Tonight,
+)
 from aztarna.sources import satellites
 
 client = TestClient(app)
@@ -173,3 +183,83 @@ def test_next_worthwhile_points_past_cloudy_tonight():
     assert f.tonight.next_worthwhile_event_id == later_pass.id
     later = next(e for e in f.events if e.id == later_pass.id)
     assert (later.geometry.brightness_code, later.geometry.height_code) == ("VERY_BRIGHT", "HIGH")
+
+
+def forecast_response() -> ForecastResponse:
+    now = datetime.now(UTC)
+    return ForecastResponse(
+        generated_at=now,
+        valid_until=now + timedelta(hours=12),
+        tonight=Tonight(),
+        events=[],
+    )
+
+
+def test_sky_forecast_rounds_and_caches_repeated_requests(monkeypatch):
+    calls = []
+
+    def fake(lat, lon, sources):
+        calls.append((lat, lon))
+        return forecast_response()
+
+    monkeypatch.setattr("aztarna.main.build_forecast", fake)
+    for params in ({"lat": 40.44, "lon": -3.71}, {"lat": 40.41, "lon": -3.69}):
+        assert client.get("/v1/sky-forecast", params=params).status_code == 200
+    assert calls == [(40.4, -3.7)]
+
+
+def test_sky_forecast_recomputes_after_ttl(monkeypatch):
+    calls = []
+
+    def fake(lat, lon, sources):
+        calls.append((lat, lon))
+        return forecast_response()
+
+    monkeypatch.setattr("aztarna.main.build_forecast", fake)
+    clock = [1000.0]
+    monkeypatch.setattr(main, "time", SimpleNamespace(time=lambda: clock[0]))
+    for t in (1000.0, 1000.0 + main.CACHE_TTL_S):
+        clock[0] = t
+        client.get("/v1/sky-forecast", params={"lat": 40.4, "lon": -3.7})
+    assert len(calls) == 2
+
+
+def test_sky_forecast_cache_logs_no_coordinates(monkeypatch, caplog):
+    class BrokenSource:
+        def events(self, *_):
+            raise RuntimeError("upstream down")
+
+    monkeypatch.setattr("aztarna.main.SOURCES", [BrokenSource()])
+    with caplog.at_level("ERROR"):
+        r = client.get("/v1/sky-forecast", params={"lat": 40.44, "lon": -3.71})
+    assert r.status_code == 200
+    assert "40.44" not in caplog.text and "-3.71" not in caplog.text
+
+
+def test_is_fresh_rejects_expired_or_ended_events():
+    now = datetime.now(UTC)
+    assert main.is_fresh(forecast_response(), now)
+    assert not main.is_fresh(forecast_response(), now + timedelta(hours=13))
+    ended = NormalizedSkyEvent.model_construct(
+        timing=Timing(
+            window_start=now - timedelta(hours=1),
+            peak_time=now - timedelta(minutes=50),
+            window_end=now - timedelta(minutes=1),
+            duration_seconds=3540,
+        )
+    )
+    with_ended = forecast_response().model_copy(update={"events": [ended]})
+    assert not main.is_fresh(with_ended, now)
+
+
+def test_sky_forecast_bypasses_stale_cached_entry(monkeypatch):
+    calls = []
+    stale = forecast_response().model_copy(update={"valid_until": datetime.now(UTC)})
+
+    def fake(lat, lon, sources):
+        calls.append((lat, lon))
+        return stale if len(calls) == 1 else forecast_response()
+
+    monkeypatch.setattr("aztarna.main.build_forecast", fake)
+    client.get("/v1/sky-forecast", params={"lat": 40.4, "lon": -3.7})
+    assert len(calls) == 2

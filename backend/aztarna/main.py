@@ -1,6 +1,9 @@
 import json
 import os
+import time
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Annotated
 
@@ -68,13 +71,36 @@ def app_version(version_code: Annotated[int, Query(gt=0)]) -> AppVersionResponse
     )
 
 
+CACHE_TTL_S = 300
+
+
+# The TTL bucket in the key ages entries out within CACHE_TTL_S; lru_cache does the LRU cap and
+# locking. Memory only, keys are already-rounded coordinates (PRODUCT.md §3).
+@lru_cache(maxsize=128)
+def _cached_forecast(lat: float, lon: float, ttl_bucket: int) -> ForecastResponse:
+    return build_forecast(lat, lon, SOURCES)
+
+
+def is_fresh(response: ForecastResponse, now: datetime) -> bool:
+    """False when the response expired or an event ended after it was built."""
+    return response.valid_until > now and all(
+        event.timing.window_end > now for event in response.events
+    )
+
+
 @app.get("/v1/sky-forecast")
 def sky_forecast(
     lat: Annotated[float, Query(ge=-90, le=90)],
     lon: Annotated[float, Query(ge=-180, le=180)],
 ) -> ForecastResponse:
     # Re-round server-side: never trust the client to have done it (privacy, PRODUCT.md §3).
-    return build_forecast(round(lat, 1), round(lon, 1), SOURCES)
+    lat, lon = round(lat, 1), round(lon, 1)
+    response = _cached_forecast(lat, lon, int(time.time() // CACHE_TTL_S))
+    if is_fresh(response, datetime.now(UTC)):
+        return response
+    # ponytail: lru_cache can't evict one key, so a stale entry is bypassed (recomputed per
+    # request) until its bucket rolls over, at most CACHE_TTL_S.
+    return build_forecast(lat, lon, SOURCES)
 
 
 # Manual testing page, only when AZTARNA_DEV_UI=1 (set by `make run`); never in Docker/production.

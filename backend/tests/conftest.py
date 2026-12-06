@@ -1,6 +1,6 @@
 import pytest
 
-from aztarna import weather
+from aztarna import main, weather
 from aztarna.sources import satellites
 
 
@@ -16,3 +16,4 @@ def no_network(monkeypatch, tmp_path):
     monkeypatch.setattr(weather, "_cache", {})
     monkeypatch.setattr(weather, "_budget", {"hour_start": 0.0, "used": 0})
     monkeypatch.setattr(satellites, "refresh_tle", lambda path: None)
+    main._cached_forecast.cache_clear()
