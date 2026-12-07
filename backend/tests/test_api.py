@@ -120,6 +120,9 @@ def test_dev_console_when_enabled(monkeypatch):
     r = TestClient(importlib.reload(main).app).get("/dev")
     assert r.status_code == 200
     assert "Aztarna Concept Console" in r.text
+    # Every geometry reason gets a label; missing ones used to render as `undefined`.
+    for label in ('TOO_LOW: "too low"', 'TOO_FAINT: "too faint"', 'MOON_GLARE: "moon glare"'):
+        assert label in r.text
     assert '"__TIPS__"' not in r.text and "Give your eyes 15" in r.text  # tip copy injected
     monkeypatch.delenv("AZTARNA_DEV_UI")
     importlib.reload(main)  # back to the default app for other tests
