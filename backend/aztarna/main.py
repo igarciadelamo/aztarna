@@ -1,7 +1,8 @@
+import asyncio
 import json
 import os
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
@@ -15,13 +16,27 @@ from aztarna import tips, weather
 from aztarna.forecast import build_forecast
 from aztarna.models import AppVersionResponse, ForecastResponse, UpdateAction
 from aztarna.sources import SOURCES
-from aztarna.sources.satellites import refresh_tle, tle_age_hours, tle_path
+from aztarna.sources.satellites import RETRY_S, refresh_tle, tle_age_hours, tle_path
+
+
+async def _refresh_tle_periodically() -> None:
+    while True:
+        await asyncio.sleep(RETRY_S)
+        # refresh_tle skips fresh files and throttles failed attempts. Keep blocking network and
+        # filesystem work off the event loop so /health stays responsive during a download.
+        await asyncio.to_thread(refresh_tle, tle_path())
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    refresh_tle(tle_path())  # Warm the TLE file so the first request doesn't wait on CelesTrak.
-    yield
+    await asyncio.to_thread(refresh_tle, tle_path())  # Warm the TLE file before serving requests.
+    refresh_task = asyncio.create_task(_refresh_tle_periodically())
+    try:
+        yield
+    finally:
+        refresh_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await refresh_task
 
 
 app = FastAPI(title="Aztarna", lifespan=lifespan)
