@@ -238,10 +238,16 @@ long-lived credential.
 Either path pulls the image, recreates the container (a few seconds of downtime), and fails unless
 `https://aztarna.igarciadelamo.es/health` reports `"status": "ok"`.
 
+**TLE refresh:** startup warms the orbital data, then a background task checks it hourly, even
+without forecast traffic. Fresh files are reused for 24 h; failed downloads keep the previous file
+and are retried no more than once per hour. Downloads run off the event loop so health checks remain
+responsive. The task stops with the application; no host cron or extra container is needed.
+
 **First boot:** the initial CelesTrak TLE download can exceed its 10 s timeout. The container is
 healthy but `/health` reports `degraded` with `tle_age_hours: null`, so the last workflow step
-fails. Check the container logs; restarting the container forces another download at startup. The
-TLE file persists in `/data`, so later deploys should not hit this.
+fails. Check the container logs; the background task retries within an hour, or restarting the
+container forces another download at startup. The TLE file persists in `/data`, so later deploys
+should not hit this.
 
 **Rollback:** run the `deploy-backend` workflow with `image_tag` set to the full sha of a previous
 commit. The sha must belong to a commit that actually published an image; a commit that only touched
