@@ -13,8 +13,10 @@
 - **Supported Events (fixed MVP list):**
   - Satellites: ISS and Tiangong passes.
   - Meteor showers: the ~10 major showers in the static table (see pipeline doc §2.4).
-  - Moon: full moon, supermoon, lunar eclipses.
-  - Planets: oppositions of Mars, Jupiter and Saturn; conjunctions closer than 2° between bright planets or with the Moon.
+  - Moon: full moon, supermoon (full moon with geocentric distance < 360,000 km) and total or
+    partial lunar eclipses. Penumbral eclipses are excluded because they are barely visible.
+  - Planets: oppositions of Mars, Jupiter and Saturn; conjunctions closer than 2° between bright
+    planets (Mercury, Venus, Mars, Jupiter and Saturn) or with the Moon.
 - **"Is It Worth Looking?" Filter:** Runs on the server only. Evaluates local visibility (apparent brightness/magnitude, maximum elevation above the horizon) and forecasted cloud cover to discard events that are faint or obscured by bad weather. Initial thresholds (defaults, to be tuned after field testing):
 
   | Category | Worth looking when |
@@ -77,11 +79,17 @@ advantage (sharing code with the app) disappears with the thin-client principle.
 1. **Stateless Backend:**
    - Acts as an on-demand computation and weather aggregation layer.
    - Receives rounded coordinates (`lat`, `lon` rounded to 1 decimal place, ~11 km precision). Returns codes only; the client localizes (`es`, `eu`, `en`).
-   - Computes orbital passes, cross-references public weather forecasts (e.g., Open-Meteo), returns a compact JSON payload (~2 KB), and does not persist coordinates. **Hosting requirement:** access logs disabled at every layer (reverse proxy, platform), because "no IP logs" depends on the host, not only on our code.
+   - Computes orbital passes, cross-references public weather forecasts (e.g., Open-Meteo), returns a compact JSON payload, and does not persist coordinates. **Hosting requirement:** access logs disabled at every layer (reverse proxy, platform), because "no IP logs" depends on the host, not only on our code.
 2. **Android Client (Offline-First):**
    - **DataStore:** Stores user settings and the last known approximate or manual location.
-   - **Room:** Caches events and forecast expiration metadata so the app opens instantaneously offline.
-   - **WorkManager:** Runs a periodic sync every 12 hours (when network is available) to fetch updated forecasts, refresh Room, and schedule alerts. It uses the last saved location and never requests location in the background.
+   - **Room:** Caches the full forecast and its expiration metadata so the app opens instantaneously
+     offline (schema in §6).
+   - **WorkManager:** Runs a periodic sync every 12 hours (when network is available) to fetch
+     updated forecasts, refresh Room, and schedule alerts. It uses the last saved location and
+     never requests location in the background.
+   - **Expiry sync:** A one-off `WorkManager` job runs at the server-provided `valid_until`, which
+     can be earlier than 12 h (for example at dawn), so "tonight" refreshes instead of going stale.
+     It uses the same saved location and does not request location.
    - **Weather re-check:** For each candidate event, a one-off `WorkManager` job runs at the server-provided `recheck_at` (~2 h before `window_start`) to re-sync. If the fresh forecast flips `is_worth_looking` to false, the alert is cancelled. This keeps alerts from relying on a forecast up to 12 h old.
    - **AlarmManager:** Alerts fire at the server-provided `notify_at` (30 min before `window_start`). Uses `setExactAndAllowWhileIdle` when the user has granted exact alarms (`SCHEDULE_EXACT_ALARM`, denied by default on Android 14+), otherwise `setAndAllowWhileIdle`. The 30-min lead absorbs Doze delays, so the app works without the exact-alarm grant. Alarms go to `SkyAlertReceiver`.
    - **Rescheduling rule:** Each sync cancels **all** pending alerts and reschedules only events whose alert time is still in the future. Event ids shift as orbit data updates, so this rule, not id matching, prevents duplicate notifications; an event that already alerted is in the past and is never rescheduled. `BootReceiver` (`BOOT_COMPLETED`) applies the same rule from Room.
@@ -89,6 +97,9 @@ advantage (sharing code with the app) disappears with the thin-client principle.
 ---
 
 ## 4. Project Structure (Clean Architecture / Feature-First)
+
+The tree below is the proposed **package layout**, not a settled Gradle module split. Whether those
+packages become separate modules is the open decision recorded in §9.
 
     com.igarciadelamo.aztarna/
     │
@@ -219,8 +230,20 @@ force or suggest updates without shipping code.
 ## 6. Local Database (Room) & UI State (Compose)
 
 - **Room Entities:**
-  - `CelestialEventEntity`: Flattened `NormalizedSkyEvent` (`id`, `category`, `target`, `windowStart`, `peakTime`, `windowEnd`, `magnitude`, `maxElevationDeg`, `startAzimuthDeg`, `endAzimuthDeg`, `ratePerHour`, `moonIlluminationPercent`, `moonElevationDeg`, `cloudCoverPercent`, `conditionCode`, `isWorthLooking`, `reasonCode`, `tips` as a comma-separated string).
-  - `ForecastCacheEntity`: Single-row table storing forecast metadata (`generatedAt`, `validUntil`, `tonightCloudCoverPercent`, `tonightConditionCode`).
+  - `CelestialEventEntity`: Flattened `NormalizedSkyEvent`. It stores everything Home and
+    `BootReceiver` need offline:
+    - identity: `id`, `category`, `target`, `source`;
+    - timing: `windowStart`, `peakTime`, `windowEnd`, `durationSeconds`, `notifyAt`, `recheckAt`;
+    - geometry: `magnitude`, `maxElevationDeg`, `startAzimuthDeg`, `startElevationDeg`,
+      `peakAzimuthDeg`, `endAzimuthDeg`, `endElevationDeg`, `startDirection`, `peakDirection`,
+      `endDirection`, `brightnessCode`, `heightCode`, `ratePerHour`, `moonIlluminationPercent`,
+      `moonElevationDeg`;
+    - weather: `cloudCoverPercent`, `conditionCode`;
+    - evaluation: `isWorthLooking`, `reasonCode`;
+    - `tips` as a comma-separated string.
+  - `ForecastCacheEntity`: Single-row table storing forecast metadata and the whole `tonight` block:
+    `generatedAt`, `validUntil`, `tonightDusk`, `tonightDawn`, `tonightHighlightEventId`,
+    `tonightNextWorthwhileEventId`, `tonightCloudCoverPercent`, `tonightConditionCode`.
 - **UI State (`HomeUiState`):** Sealed interface following Unidirectional Data Flow (`Loading`, `Success`, `Error` with cached data fallback).
 
 ---
@@ -228,7 +251,7 @@ force or suggest updates without shipping code.
 ## 7. Google Play Permission Strategy
 1. **Approximate location, foreground only:** Requests `ACCESS_COARSE_LOCATION` (~3 km radius) only when the user opts into automatic location; never `ACCESS_FINE_LOCATION`. The location refreshes while the app is open and is saved to DataStore; background sync reuses it.
 2. **No background location:** `ACCESS_BACKGROUND_LOCATION` is not requested. It would bring a Play policy declaration, a review video and a disclosure screen, for little gain: at ~11 km rounding, the saved location is rarely stale.
-3. **Manual city fallback:** If location is denied, the user searches for a city through the Open-Meteo Geocoding API (`https://geocoding-api.open-meteo.com/v1/search`, free, no key). Only the chosen city's rounded coordinates are stored.
+3. **Manual city fallback:** If location is denied, the user searches for a city through the Open-Meteo Geocoding API (`https://geocoding-api.open-meteo.com/v1/search`, free, no key). The typed query goes **from the device directly to Open-Meteo**, not through our backend; only the chosen city's rounded coordinates are then stored and sent to the forecast API.
 4. **Notifications:** `POST_NOTIFICATIONS` (runtime permission on Android 13+) is requested in context, when the user turns alerts on. Without it the app still works as a read-only agenda.
 5. **Exact alarms:** `SCHEDULE_EXACT_ALARM` is optional; the app degrades to inexact alarms (see §3). `USE_EXACT_ALARM` is not used, because Play only allows it for alarm-clock and calendar apps.
 
@@ -243,10 +266,30 @@ force or suggest updates without shipping code.
 ## 9. Open Questions
 
 ### Is the module structure too heavy for the MVP?
-§4 sets out five `core/` modules plus data/domain/presentation layers per feature, for one screen and a
-settings page. The alternative is one Gradle module with the same package layout, split into modules
-later when build times or boundaries call for it. The trade-off is learning value (the stated purpose
-of the project) against setup and maintenance overhead.
+§4 sets out a package layout with five `core/` packages plus data/domain/presentation layers per
+feature, for one screen and a settings page. The alternative is one Gradle module with the same
+package layout, split into modules later when build times or boundaries call for it. The trade-off
+is learning value (the stated purpose of the project) against setup and maintenance overhead.
 
 With the thin-client principle (§3), the `domain/` layer and its use cases would contain almost no
 logic, which strengthens the case for the single module.
+
+---
+
+## 10. Release & Play Compliance
+
+The goal is a clean Google Play publication, so the repository needs the artefacts Play requires, not
+only privacy-by-design behaviour:
+
+- **Privacy policy** with a public URL: what is collected (approximate location), what is not (no
+  account, no ads, no analytics), where it goes (rounded coordinates to our backend and then to
+  Open-Meteo; city-search queries directly to Open-Meteo), and the in-memory/TTL retention.
+- **Data safety form** consistent with that policy: no data sold, no tracking SDKs, location only
+  approximate and only while the app is in use.
+- **Attribution:** "Weather data by Open-Meteo.com" (CC BY 4.0) on the About screen and in the store
+  listing.
+- **Notifications:** declare `POST_NOTIFICATIONS` and explain that alerts are optional; define the
+  channel name and behaviour before shipping alerts.
+- **Store listing:** content rating, screenshots, short/full description and the privacy policy link.
+- **Signing and versions:** package name, upload key, monotonically increasing `versionCode`, and the
+  backend `MIN_VERSION_CODE` / `LATEST_VERSION_CODE` values kept in sync with each release.
