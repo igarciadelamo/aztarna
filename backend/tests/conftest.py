@@ -1,7 +1,34 @@
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 from aztarna import main, weather
 from aztarna.sources import satellites
+
+
+class FakeClock:
+    """Controllable monotonic and wall clock for the TLE heartbeat tests (#34)."""
+
+    def __init__(self) -> None:
+        self.elapsed = 0.0
+
+    def monotonic(self) -> float:
+        return self.elapsed
+
+    def utc(self) -> datetime:
+        return datetime(2026, 12, 1, tzinfo=UTC) + timedelta(seconds=self.elapsed)
+
+    def advance(self, seconds: float) -> None:
+        self.elapsed += seconds
+
+
+@pytest.fixture
+def heartbeat(monkeypatch):
+    """Install a TleScheduler on a fake clock as `main.tle_scheduler`. Returns (scheduler, clock)."""
+    clock = FakeClock()
+    scheduler = main.TleScheduler(clock.monotonic, clock.utc)
+    monkeypatch.setattr(main, "tle_scheduler", scheduler)
+    return scheduler, clock
 
 
 @pytest.fixture(autouse=True)
