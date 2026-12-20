@@ -34,7 +34,9 @@ async def _tle_check(origin: str) -> None:
     """
     tle_scheduler.started()
     try:
-        attempt = start_refresh(tle_path())  # also inside: Thread.start() can raise
+        attempt = start_refresh(
+            tle_path(), retry_abandoned=True
+        )  # also inside: Thread.start() can raise
     except Exception as exc:  # a broken start must not kill the background task
         tle_scheduler.failed(exc)
         log.exception("TLE check could not start (origin=%s)", origin)

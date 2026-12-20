@@ -1,8 +1,10 @@
 import asyncio
 import concurrent.futures
 import io
+import os
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -33,7 +35,7 @@ def finished() -> concurrent.futures.Future:
 def test_lifespan_refreshes_tle_without_forecast_requests(monkeypatch):
     calls = []
 
-    def start(path):
+    def start(path, retry_abandoned=False):
         calls.append(path)
         if len(calls) >= 2:  # the startup attempt fails, like a broken upstream
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -51,7 +53,7 @@ def test_lifespan_refreshes_tle_without_forecast_requests(monkeypatch):
 
 def test_lifespan_stops_refresh_task_on_exception(monkeypatch):
     async def run():
-        monkeypatch.setattr(main, "start_refresh", lambda path: None)
+        monkeypatch.setattr(main, "start_refresh", lambda path, retry_abandoned=False: None)
         before = asyncio.all_tasks()
         with pytest.raises(RuntimeError, match="serving failed"):
             async with main.lifespan(main.app):
@@ -100,7 +102,7 @@ def test_blocked_refresh_degrades_health_over_http(monkeypatch, heartbeat):
     unblock = threading.Event()
     calls = []
 
-    def start(path):
+    def start(path, retry_abandoned=False):
         future: concurrent.futures.Future = concurrent.futures.Future()
         calls.append(1)
         if len(calls) == 1:  # startup warm-up succeeds, so only the heartbeat can degrade
@@ -142,7 +144,7 @@ def test_persistent_exceptions_degrades_health_without_killing_the_task(monkeypa
     failing.set()
     calls = []
 
-    def start(path):
+    def start(path, retry_abandoned=False):
         calls.append(1)
         future: concurrent.futures.Future = concurrent.futures.Future()
         if failing.is_set():
@@ -200,12 +202,97 @@ def test_in_flight_attempt_is_awaited_not_mistaken_for_a_completed_check(monkeyp
     blocked.set()  # let the abandoned thread finish before the test ends
 
 
+def test_abandoned_download_under_throttle_does_not_renew_the_heartbeat(monkeypatch, heartbeat):
+    """The window the first fix missed: past ABANDON_S but inside RETRY_S, the check retried nothing
+    and still renewed the heartbeat, so three hung downloads kept /health green for hours."""
+    scheduler, clock = heartbeat
+    path = satellites.tle_path()
+    now = [2_000_000_000.0]
+    monkeypatch.setattr(satellites, "time", SimpleNamespace(time=lambda: now[0]))
+    monkeypatch.setattr(satellites, "_monotonic", lambda: now[0])
+    entered = threading.Event()
+    blocked = threading.Event()
+    calls = []
+
+    def fetch(url, timeout):
+        calls.append(1)
+        entered.set()
+        blocked.wait(timeout=10)
+        return io.BytesIO(TLE.encode())
+
+    monkeypatch.setattr(satellites.urllib.request, "urlopen", fetch)
+    monkeypatch.setattr(main, "start_refresh", real_start_refresh)  # conftest stubs this out
+    monkeypatch.setattr(
+        main, "ABANDON_S", 0.01
+    )  # fail fast; the real wait is not what is under test
+
+    async def run():
+        real_start_refresh(path)  # a request starts the download (no file yet, so it is due)
+        assert entered.wait(5)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("old TLE")
+        # Stale for REFRESH_S (a download is still due) but well inside /health's 48 h, so only the
+        # heartbeat can degrade the status.
+        os.utime(path, (now[0] - 25 * 3600,) * 2)
+        now[0] += satellites.ABANDON_S + 1  # abandoned, but the throttle still forbids a request
+        await main._tle_check("scheduled")
+
+    asyncio.run(run())
+    assert len(calls) == 2  # the check started its own attempt instead of skipping
+    assert scheduler.last_completed_at is None
+    assert scheduler.consecutive_failures == 1
+    assert main.health()["status"] == "ok"  # inside the grace window
+    clock.advance(main.TLE_CHECK_GRACE_S + 1)
+    assert main.health()["status"] == "degraded"
+
+    blocked.set()  # release both abandoned threads before the test ends
+
+
+def test_three_hung_hours_never_renew_the_heartbeat(monkeypatch, heartbeat):
+    """The reported repro: a download hangs before every hourly check, for three hours."""
+    scheduler, clock = heartbeat
+    path = satellites.tle_path()
+    now = [2_000_000_000.0]
+    monkeypatch.setattr(satellites, "time", SimpleNamespace(time=lambda: now[0]))
+    monkeypatch.setattr(satellites, "_monotonic", lambda: now[0])
+    blocked = threading.Event()
+    calls = []
+
+    def fetch(url, timeout):
+        calls.append(1)
+        blocked.wait(timeout=10)  # every download hangs
+        return io.BytesIO(TLE.encode())
+
+    monkeypatch.setattr(satellites.urllib.request, "urlopen", fetch)
+    monkeypatch.setattr(main, "start_refresh", real_start_refresh)  # conftest stubs this out
+    monkeypatch.setattr(main, "ABANDON_S", 0.01)
+    path.parent.mkdir(parents=True)
+    path.write_text("old TLE")
+    os.utime(path, (now[0] - 25 * 3600,) * 2)  # stale for REFRESH_S, far from /health's 48 h
+
+    async def run():
+        for _ in range(3):
+            now[0] += 55 * 60  # five minutes before the check, traffic tries a download
+            real_start_refresh(path)
+            now[0] += 5 * 60
+            await main._tle_check("scheduled")
+
+    asyncio.run(run())
+    assert len(calls) >= 3  # every hour a download was attempted
+    assert scheduler.last_completed_at is None  # and none of them finished
+    assert scheduler.consecutive_failures == 3
+    clock.advance(main.TLE_CHECK_GRACE_S + 1)
+    assert main.health()["status"] == "degraded"
+
+    blocked.set()  # release the abandoned threads before the test ends
+
+
 def test_start_refresh_errors_do_not_kill_the_task(monkeypatch, heartbeat):
     """Thread.start() can raise synchronously; that must not end the hourly task."""
     scheduler, _ = heartbeat
     observed = []
 
-    def start(path):
+    def start(path, retry_abandoned=False):
         observed.append(scheduler.consecutive_failures)
         if len(observed) == 1:  # the startup check, e.g. "can't start new thread"
             raise RuntimeError("can't start new thread")

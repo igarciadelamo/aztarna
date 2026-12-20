@@ -20,6 +20,7 @@ def clock(monkeypatch):
     monkeypatch.setattr(satellites, "_monotonic", lambda: now[0])
     monkeypatch.setattr(satellites, "_last_attempt", 0.0)
     monkeypatch.setattr(satellites, "_in_flight_since", None)
+    monkeypatch.setattr(satellites, "_in_flight_future", None)
     monkeypatch.setattr(satellites, "_attempt", 0)
     monkeypatch.setattr(satellites, "start_refresh", real_start_refresh)  # conftest stubs it out
     return now
@@ -219,6 +220,34 @@ def test_abandoned_attempt_cannot_overwrite_a_newer_download(monkeypatch, clock)
     blocked.set()  # A finally answers
     first.result(timeout=5)
     assert "NEW RESPONSE" in path.read_text()
+
+
+def test_abandoned_attempt_inside_the_throttle_window(monkeypatch, clock):
+    """A request must not hammer CelesTrak; the scheduled check must be able to replace a stuck
+    attempt instead of reporting a clean skip."""
+    path = satellites.tle_path()
+    blocked = threading.Event()
+    calls = []
+
+    def fetch(url, timeout):
+        calls.append(1)
+        if len(calls) == 1:
+            blocked.wait(10)  # the first attempt is stuck
+        return io.BytesIO(TLE.encode())
+
+    monkeypatch.setattr(satellites.urllib.request, "urlopen", fetch)
+    first = satellites.start_refresh(path)
+    wait_until(lambda: len(calls) == 1)
+
+    clock[0] += satellites.ABANDON_S + 1  # abandoned, but well inside RETRY_S
+    assert satellites.start_refresh(path) is None  # a request: throttled, no new download
+    second = satellites.start_refresh(path, retry_abandoned=True)  # the check: may supersede it
+    assert second is not None and second is not first
+    second.result(timeout=5)
+    assert path.read_text() == TLE
+
+    blocked.set()
+    first.result(timeout=5)
 
 
 def test_request_refresh_does_not_reset_the_scheduler_heartbeat(monkeypatch, heartbeat):

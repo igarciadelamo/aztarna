@@ -127,6 +127,8 @@ use a fixture TLE.
   honest answer is to stop waiting. Each attempt writes its own temp file before the atomic replace,
   and only publishes if it still owns the generation, so an abandoned or superseded thread cannot
   restore stale data; a killed process can leave a `stations.*.tmp` behind, which nothing reads.
+  The hourly check may supersede an abandoned attempt even while the retry throttle is active; a
+  request may not, or traffic would keep hammering CelesTrak behind the first stuck download.
 - **TLE refresh heartbeat:** `operations.py` records when the hourly background task starts and
   completes a check. `/health` degrades when no check has completed for 90 min, even with a fresh
   file: otherwise a task that dies or hangs stays invisible until the file is 48 h old. Only the task

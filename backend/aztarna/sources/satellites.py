@@ -48,7 +48,7 @@ _in_flight_future: concurrent.futures.Future | None = None  # that attempt's res
 _monotonic = time.monotonic  # apart from `time` so tests can fake the throttle clock
 
 
-def start_refresh(path: Path) -> concurrent.futures.Future | None:
+def start_refresh(path: Path, retry_abandoned: bool = False) -> concurrent.futures.Future | None:
     """Start a CelesTrak download in a daemon thread when one is due. Never blocks, never joins.
 
     Returns the future of the attempt that owns the download — one just started, or the one already
@@ -56,15 +56,22 @@ def start_refresh(path: Path) -> concurrent.futures.Future | None:
     scheduled check awaits it, so an in-flight attempt is never mistaken for a completed check.
     Downloading in a daemon thread is deliberate: asyncio cannot cancel a thread, so the only honest
     answer to a stuck fetch is to stop waiting for it (issue #36).
+
+    `retry_abandoned` is for the scheduled check: an attempt past ABANDON_S has stopped owning the
+    slot, and the hourly check may supersede it even while the retry throttle is active. Requests
+    must not, or every request would hammer CelesTrak behind the first stuck download.
     """
     global _last_attempt, _attempt, _in_flight_since, _in_flight_future
     with _lock:  # state only: no network I/O under this lock, so readers are never queued behind it
-        if _in_flight_since is not None and _monotonic() - _in_flight_since < ABANDON_S:
-            return (
-                _in_flight_future  # hand back the running attempt: it has not finished either way
-            )
+        outstanding = _in_flight_future is not None and not _in_flight_future.done()
+        if outstanding and _monotonic() - _in_flight_since < ABANDON_S:
+            return _in_flight_future  # it has not finished either way: never a clean skip
         fresh = path.exists() and time.time() - path.stat().st_mtime < REFRESH_S
-        if fresh or time.time() - _last_attempt < RETRY_S:
+        if fresh:
+            return None
+        # The throttle protects CelesTrak from request traffic; it must not stop the hourly check
+        # from replacing an attempt that is already stuck, or the check looks successful for hours.
+        if time.time() - _last_attempt < RETRY_S and not (retry_abandoned and outstanding):
             return None
         _last_attempt = time.time()
         _attempt += 1
