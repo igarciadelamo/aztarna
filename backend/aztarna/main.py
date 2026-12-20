@@ -18,7 +18,7 @@ from aztarna.forecast import build_forecast
 from aztarna.models import AppVersionResponse, ForecastResponse, UpdateAction
 from aztarna.operations import TleScheduler
 from aztarna.sources import SOURCES
-from aztarna.sources.satellites import RETRY_S, refresh_tle, tle_age_hours, tle_path
+from aztarna.sources.satellites import ABANDON_S, RETRY_S, start_refresh, tle_age_hours, tle_path
 
 log = logging.getLogger(__name__)
 
@@ -26,14 +26,41 @@ tle_scheduler = TleScheduler()
 
 
 async def _tle_check(origin: str) -> None:
-    """Run one scheduled refresh off the event loop and report it to the heartbeat.
+    """Run one scheduled refresh and report it to the heartbeat.
 
-    `refresh_tle` swallows upstream failures, so an exception here is a bug: record it and keep
-    the task alive instead of letting it die silently (issue #34).
+    The download happens in a daemon thread (`satellites.start_refresh`), so this await is
+    cancellable and shutdown never joins a hung fetch. Waiting is bounded by `ABANDON_S`; the retry
+    throttle still decides whether an attempt may start, so a stalled download is reported as a
+    failed check instead of as a clean skip.
     """
     tle_scheduler.started()
     try:
-        await asyncio.to_thread(refresh_tle, tle_path())
+        attempt = start_refresh(tle_path())  # also inside: Thread.start() can raise
+    except Exception as exc:  # a broken start must not kill the background task
+        tle_scheduler.failed(exc)
+        log.exception("TLE check could not start (origin=%s)", origin)
+        return
+    if attempt.future is None:
+        if attempt.stalled:
+            # A download is outstanding and the throttle forbids another: the check did not do its
+            # job, so it must not renew the heartbeat.
+            tle_scheduler.failed(RuntimeError("TLE download stalled"))
+            log.warning("TLE download stalled, throttle active (origin=%s)", origin)
+        else:  # fresh file, or throttled with nothing outstanding: the check did run
+            tle_scheduler.completed()
+        return
+    try:
+        # asyncio.wait, not wait_for: the attempt's future is shared with whoever started it, so it
+        # must not be cancelled just because this check stopped waiting.
+        wrapped = asyncio.wrap_future(attempt.future)
+        done, _ = await asyncio.wait({wrapped}, timeout=ABANDON_S)
+        if not done:
+            tle_scheduler.failed(TimeoutError("TLE download unfinished"))
+            log.warning(
+                "TLE download unfinished after %ss (origin=%s); abandoned", ABANDON_S, origin
+            )
+            return
+        wrapped.result()  # a bug inside the download thread surfaces here
     except Exception as exc:  # a broken check must not kill the background task
         tle_scheduler.failed(exc)
         log.exception("TLE check raised (origin=%s)", origin)
@@ -44,15 +71,15 @@ async def _tle_check(origin: str) -> None:
 async def _refresh_tle_periodically() -> None:
     while True:
         await asyncio.sleep(RETRY_S)
-        # refresh_tle skips fresh files and throttles failed attempts. Keep blocking network and
-        # filesystem work off the event loop so /health stays responsive during a download.
+        # start_refresh skips fresh files and throttles failed attempts, and never blocks here:
+        # the download runs in its own daemon thread so /health stays responsive.
         await _tle_check("scheduled")
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     tle_scheduler.arm()  # Startup grace window: a fresh task is not overdue before its first run.
-    await _tle_check("startup")  # Warm the TLE file before serving requests.
+    await _tle_check("startup")  # Warm the TLE file before serving (waits at most ABANDON_S).
     refresh_task = asyncio.create_task(_refresh_tle_periodically())
     try:
         yield

@@ -117,13 +117,25 @@ use a fixture TLE.
 
 ### State (the service is stateless per request, but not per process)
 - **TLE file:** `$DATA_DIR/stations.tle` (Docker volume), so a container restart does not refetch it
-  and risk a CelesTrak IP block. It is refreshed at startup and on request when older than 24 h. A
-  failed fetch keeps the old file and is retried at most hourly. Orbit data older than 7 days yields no
-  satellite events.
+  and risk a CelesTrak IP block. It is refreshed at startup, on request and by the hourly task when
+  older than 24 h. A failed fetch keeps the old file and is retried at most hourly. Orbit data older
+  than 7 days yields no satellite events.
+- **TLE downloads** run in a daemon thread (`satellites.start_refresh`), never under the state lock:
+  readers keep serving the previous file while a download is in flight, and a request never waits
+  for the network. An attempt that has not answered after 60 s (`ABANDON_S`) stops owning the slot, so
+  a later check can retry, and shutdown does not wait for it: a thread cannot be cancelled, so the
+  honest answer is to stop waiting. Each attempt writes its own temp file before the atomic replace,
+  and only publishes if it still owns the generation, so an abandoned or superseded thread cannot
+  restore stale data; a killed process can leave a `stations.*.tmp` behind, which nothing reads.
+  The retry throttle is a hard limit for every caller: at most one attempt per `RETRY_S`, whichever
+  path triggered it. When an attempt is outstanding past `ABANDON_S` and the throttle forbids
+  another, the scheduled check records a failure instead of a skip, so `/health` still degrades.
 - **TLE refresh heartbeat:** `operations.py` records when the hourly background task starts and
   completes a check. `/health` degrades when no check has completed for 90 min, even with a fresh
   file: otherwise a task that dies or hangs stays invisible until the file is 48 h old. Only the task
-  reports there; request-triggered refreshes never do, so traffic cannot mask a dead task. It is
+  reports there, so traffic cannot mask a dead scheduler. When a download is already in flight the
+  check awaits that attempt instead of counting it as done, and when the throttle forbids retrying a
+  stalled one it records a failure; either way a hung download ends up as an unfinished check. It is
   process-local: a restart clears it and is not evidence that an earlier incident was resolved.
 - **Weather cache:** an in-memory dict keyed by rounded coordinates, with a TTL. It holds no other
   user data.

@@ -1,3 +1,4 @@
+import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -42,5 +43,16 @@ def no_network(monkeypatch, tmp_path):
     monkeypatch.setattr(weather, "fetch", offline)
     monkeypatch.setattr(weather, "_cache", {})
     monkeypatch.setattr(weather, "_budget", {"hour_start": 0.0, "used": 0})
-    monkeypatch.setattr(satellites, "refresh_tle", lambda path: None)
+    monkeypatch.setattr(
+        satellites, "start_refresh", lambda path: satellites.RefreshAttempt()
+    )  # never download in tests
+    monkeypatch.setattr(
+        main, "start_refresh", lambda path: satellites.RefreshAttempt()
+    )  # no lifespan download in tests
+    # The download throttle is process-local: never let one test's clock leak into the next.
+    monkeypatch.setattr(satellites, "_last_attempt", 0.0)
+    monkeypatch.setattr(satellites, "_in_flight_since", None)
+    monkeypatch.setattr(satellites, "_in_flight_future", None)
+    monkeypatch.setattr(satellites, "_attempt", 0)
+    monkeypatch.setattr(satellites, "_monotonic", time.monotonic)
     main._cached_forecast.cache_clear()
