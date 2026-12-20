@@ -44,10 +44,10 @@ def no_network(monkeypatch, tmp_path):
     monkeypatch.setattr(weather, "_cache", {})
     monkeypatch.setattr(weather, "_budget", {"hour_start": 0.0, "used": 0})
     monkeypatch.setattr(
-        satellites, "start_refresh", lambda path, retry_abandoned=False: None
+        satellites, "start_refresh", lambda path: satellites.RefreshAttempt()
     )  # never download in tests
     monkeypatch.setattr(
-        main, "start_refresh", lambda path, retry_abandoned=False: None
+        main, "start_refresh", lambda path: satellites.RefreshAttempt()
     )  # no lifespan download in tests
     # The download throttle is process-local: never let one test's clock leak into the next.
     monkeypatch.setattr(satellites, "_last_attempt", 0.0)

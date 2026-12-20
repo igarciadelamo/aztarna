@@ -29,25 +29,30 @@ async def _tle_check(origin: str) -> None:
     """Run one scheduled refresh and report it to the heartbeat.
 
     The download happens in a daemon thread (`satellites.start_refresh`), so this await is
-    cancellable and shutdown never joins a hung fetch. Waiting is bounded by `ABANDON_S`, the same
-    window after which the attempt stops owning the slot: past it, a later check may retry.
+    cancellable and shutdown never joins a hung fetch. Waiting is bounded by `ABANDON_S`; the retry
+    throttle still decides whether an attempt may start, so a stalled download is reported as a
+    failed check instead of as a clean skip.
     """
     tle_scheduler.started()
     try:
-        attempt = start_refresh(
-            tle_path(), retry_abandoned=True
-        )  # also inside: Thread.start() can raise
+        attempt = start_refresh(tle_path())  # also inside: Thread.start() can raise
     except Exception as exc:  # a broken start must not kill the background task
         tle_scheduler.failed(exc)
         log.exception("TLE check could not start (origin=%s)", origin)
         return
-    if attempt is None:  # nothing due (fresh file or retry throttle): the check did run
-        tle_scheduler.completed()
+    if attempt.future is None:
+        if attempt.stalled:
+            # A download is outstanding and the throttle forbids another: the check did not do its
+            # job, so it must not renew the heartbeat.
+            tle_scheduler.failed(RuntimeError("TLE download stalled"))
+            log.warning("TLE download stalled, throttle active (origin=%s)", origin)
+        else:  # fresh file, or throttled with nothing outstanding: the check did run
+            tle_scheduler.completed()
         return
     try:
         # asyncio.wait, not wait_for: the attempt's future is shared with whoever started it, so it
         # must not be cancelled just because this check stopped waiting.
-        wrapped = asyncio.wrap_future(attempt)
+        wrapped = asyncio.wrap_future(attempt.future)
         done, _ = await asyncio.wait({wrapped}, timeout=ABANDON_S)
         if not done:
             tle_scheduler.failed(TimeoutError("TLE download unfinished"))

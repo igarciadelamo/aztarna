@@ -1,4 +1,5 @@
 import io
+import itertools
 import os
 import threading
 import time
@@ -28,9 +29,9 @@ def clock(monkeypatch):
 
 def download(path):
     """Start a refresh and wait for the attempt, as the scheduled check does."""
-    future = satellites.start_refresh(path)
-    if future is not None:
-        return future.result(timeout=5)
+    attempt = satellites.start_refresh(path)
+    if attempt.future is not None:
+        return attempt.future.result(timeout=5)
     return None
 
 
@@ -146,7 +147,7 @@ def test_hung_download_does_not_block_readers(monkeypatch, clock):
         return io.BytesIO(TLE.encode())
 
     monkeypatch.setattr(satellites.urllib.request, "urlopen", fetch)
-    future = satellites.start_refresh(path)
+    future = satellites.start_refresh(path).future
     assert future is not None
     assert entered.wait(5)  # the attempt is now inside the fetch
 
@@ -175,15 +176,15 @@ def test_hung_attempt_no_longer_owns_the_slot(monkeypatch, clock):
 
     monkeypatch.setattr(satellites.urllib.request, "urlopen", fetch)
     monkeypatch.setattr(satellites, "RETRY_S", 0)  # isolate the in-flight slot from the throttle
-    first = satellites.start_refresh(path)
+    first = satellites.start_refresh(path).future
     assert first is not None
     wait_until(lambda: len(calls) == 1)
 
     assert (
-        satellites.start_refresh(path) is first
+        satellites.start_refresh(path).future is first
     )  # within the window: the same attempt, not a skip
     clock[0] += satellites.ABANDON_S + 1
-    second = satellites.start_refresh(path)
+    second = satellites.start_refresh(path).future
     assert second is not None and second is not first
     second.result(timeout=5)
     assert path.read_text() == TLE
@@ -209,11 +210,11 @@ def test_abandoned_attempt_cannot_overwrite_a_newer_download(monkeypatch, clock)
 
     monkeypatch.setattr(satellites.urllib.request, "urlopen", fetch)
     monkeypatch.setattr(satellites, "RETRY_S", 0)  # isolate the generation guard from the throttle
-    first = satellites.start_refresh(path)
+    first = satellites.start_refresh(path).future
     wait_until(lambda: len(calls) == 1)
 
     clock[0] += satellites.ABANDON_S + 1
-    second = satellites.start_refresh(path)
+    second = satellites.start_refresh(path).future
     second.result(timeout=5)
     assert "NEW RESPONSE" in path.read_text()
 
@@ -223,8 +224,8 @@ def test_abandoned_attempt_cannot_overwrite_a_newer_download(monkeypatch, clock)
 
 
 def test_abandoned_attempt_inside_the_throttle_window(monkeypatch, clock):
-    """A request must not hammer CelesTrak; the scheduled check must be able to replace a stuck
-    attempt instead of reporting a clean skip."""
+    """Past ABANDON_S but inside RETRY_S nothing may download, whoever asks; the stalled signal is
+    how the check avoids counting a hung download as a success."""
     path = satellites.tle_path()
     blocked = threading.Event()
     calls = []
@@ -236,18 +237,49 @@ def test_abandoned_attempt_inside_the_throttle_window(monkeypatch, clock):
         return io.BytesIO(TLE.encode())
 
     monkeypatch.setattr(satellites.urllib.request, "urlopen", fetch)
-    first = satellites.start_refresh(path)
+    first = satellites.start_refresh(path).future
     wait_until(lambda: len(calls) == 1)
 
     clock[0] += satellites.ABANDON_S + 1  # abandoned, but well inside RETRY_S
-    assert satellites.start_refresh(path) is None  # a request: throttled, no new download
-    second = satellites.start_refresh(path, retry_abandoned=True)  # the check: may supersede it
+    stalled = satellites.start_refresh(path)  # a request and the check see the same thing
+    assert stalled.future is None and stalled.stalled
+    assert len(calls) == 1  # no second download: the throttle is a hard limit
+
+    clock[0] += satellites.RETRY_S  # the throttle expires
+    second = satellites.start_refresh(path).future
     assert second is not None and second is not first
     second.result(timeout=5)
     assert path.read_text() == TLE
 
     blocked.set()
     first.result(timeout=5)
+
+
+def test_minimum_interval_holds_across_requests_and_checks(monkeypatch, clock):
+    """The reported regression: a request just before each check must not let the check start a
+    second download 60 s later. Requests and checks share one throttle."""
+    path = satellites.tle_path()
+    blocked = threading.Event()
+    starts = []
+
+    def fetch(url, timeout):
+        starts.append(clock[0])
+        blocked.wait(10)  # every download hangs, so the file is never published
+        return io.BytesIO(TLE.encode())
+
+    monkeypatch.setattr(satellites.urllib.request, "urlopen", fetch)
+    t0 = clock[0]
+    t0_attempt = satellites.start_refresh(path)  # a request at 00:59
+    wait_until(lambda: starts == [t0])
+    for offset in (60, 3660, 3720, 7320):
+        clock[0] = t0 + offset
+        satellites.start_refresh(path)  # checks at 01:00, 02:01, 03:02; a request at 02:00
+
+    assert len(starts) == 3  # one attempt per hour, never two within a minute
+    assert all(b - a >= satellites.RETRY_S for a, b in itertools.pairwise(starts))
+
+    blocked.set()
+    t0_attempt.future.result(timeout=5)
 
 
 def test_request_refresh_does_not_reset_the_scheduler_heartbeat(monkeypatch, heartbeat):

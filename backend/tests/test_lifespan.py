@@ -35,12 +35,12 @@ def finished() -> concurrent.futures.Future:
 def test_lifespan_refreshes_tle_without_forecast_requests(monkeypatch):
     calls = []
 
-    def start(path, retry_abandoned=False):
+    def start(path):
         calls.append(path)
         if len(calls) >= 2:  # the startup attempt fails, like a broken upstream
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("updated TLE")
-        return finished()
+        return satellites.RefreshAttempt(future=finished())
 
     monkeypatch.setattr(main, "start_refresh", start)
     monkeypatch.setattr(main, "RETRY_S", 0.01)
@@ -53,7 +53,7 @@ def test_lifespan_refreshes_tle_without_forecast_requests(monkeypatch):
 
 def test_lifespan_stops_refresh_task_on_exception(monkeypatch):
     async def run():
-        monkeypatch.setattr(main, "start_refresh", lambda path, retry_abandoned=False: None)
+        monkeypatch.setattr(main, "start_refresh", lambda path: satellites.RefreshAttempt())
         before = asyncio.all_tasks()
         with pytest.raises(RuntimeError, match="serving failed"):
             async with main.lifespan(main.app):
@@ -102,14 +102,14 @@ def test_blocked_refresh_degrades_health_over_http(monkeypatch, heartbeat):
     unblock = threading.Event()
     calls = []
 
-    def start(path, retry_abandoned=False):
+    def start(path):
         future: concurrent.futures.Future = concurrent.futures.Future()
         calls.append(1)
         if len(calls) == 1:  # startup warm-up succeeds, so only the heartbeat can degrade
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("fresh TLE")
             future.set_result(None)
-            return future
+            return satellites.RefreshAttempt(future=future)
 
         def run():  # a download that hangs in its daemon thread
             unblock.wait(timeout=10)
@@ -117,7 +117,7 @@ def test_blocked_refresh_degrades_health_over_http(monkeypatch, heartbeat):
                 future.set_result(None)
 
         threading.Thread(target=run, daemon=True).start()
-        return future
+        return satellites.RefreshAttempt(future=future)
 
     monkeypatch.setattr(main, "start_refresh", start)
     monkeypatch.setattr(main, "RETRY_S", 0.01)
@@ -144,7 +144,7 @@ def test_persistent_exceptions_degrades_health_without_killing_the_task(monkeypa
     failing.set()
     calls = []
 
-    def start(path, retry_abandoned=False):
+    def start(path):
         calls.append(1)
         future: concurrent.futures.Future = concurrent.futures.Future()
         if failing.is_set():
@@ -153,7 +153,7 @@ def test_persistent_exceptions_degrades_health_without_killing_the_task(monkeypa
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("fresh TLE")
             future.set_result(None)
-        return future
+        return satellites.RefreshAttempt(future=future)
 
     monkeypatch.setattr(main, "start_refresh", start)
     monkeypatch.setattr(main, "RETRY_S", 0.01)
@@ -238,7 +238,7 @@ def test_abandoned_download_under_throttle_does_not_renew_the_heartbeat(monkeypa
         await main._tle_check("scheduled")
 
     asyncio.run(run())
-    assert len(calls) == 2  # the check started its own attempt instead of skipping
+    assert len(calls) == 1  # the throttle forbids a second download: the check cannot retry
     assert scheduler.last_completed_at is None
     assert scheduler.consecutive_failures == 1
     assert main.health()["status"] == "ok"  # inside the grace window
@@ -278,7 +278,7 @@ def test_three_hung_hours_never_renew_the_heartbeat(monkeypatch, heartbeat):
             await main._tle_check("scheduled")
 
     asyncio.run(run())
-    assert len(calls) >= 3  # every hour a download was attempted
+    assert len(calls) == 3  # one attempt per hour, all from traffic; the checks added none
     assert scheduler.last_completed_at is None  # and none of them finished
     assert scheduler.consecutive_failures == 3
     clock.advance(main.TLE_CHECK_GRACE_S + 1)
@@ -292,13 +292,13 @@ def test_start_refresh_errors_do_not_kill_the_task(monkeypatch, heartbeat):
     scheduler, _ = heartbeat
     observed = []
 
-    def start(path, retry_abandoned=False):
+    def start(path):
         observed.append(scheduler.consecutive_failures)
         if len(observed) == 1:  # the startup check, e.g. "can't start new thread"
             raise RuntimeError("can't start new thread")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("fresh TLE")
-        return finished()
+        return satellites.RefreshAttempt(future=finished())
 
     monkeypatch.setattr(main, "start_refresh", start)
     monkeypatch.setattr(main, "RETRY_S", 0.01)
