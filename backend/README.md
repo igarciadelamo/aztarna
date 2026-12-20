@@ -125,13 +125,15 @@ use a fixture TLE.
   for the network. An attempt that has not answered after 60 s (`ABANDON_S`) stops owning the slot, so
   a later check can retry, and shutdown does not wait for it: a thread cannot be cancelled, so the
   honest answer is to stop waiting. Each attempt writes its own temp file before the atomic replace,
-  so an abandoned thread can never corrupt a newer download; a killed process can leave a
-  `stations.*.tmp` behind, which nothing reads.
+  and only publishes if it still owns the generation, so an abandoned or superseded thread cannot
+  restore stale data; a killed process can leave a `stations.*.tmp` behind, which nothing reads.
 - **TLE refresh heartbeat:** `operations.py` records when the hourly background task starts and
   completes a check. `/health` degrades when no check has completed for 90 min, even with a fresh
   file: otherwise a task that dies or hangs stays invisible until the file is 48 h old. Only the task
-  reports there; request-triggered refreshes never do, so traffic cannot mask a dead task. It is
-  process-local: a restart clears it and is not evidence that an earlier incident was resolved.
+  reports there, so traffic cannot mask a dead scheduler. When a download is already in flight the
+  check awaits that attempt instead of counting it as done, so a hung download started by traffic
+  still ends up as an unfinished check. It is process-local: a restart clears it and is not evidence
+  that an earlier incident was resolved.
 - **Weather cache:** an in-memory dict keyed by rounded coordinates, with a TTL. It holds no other
   user data.
   This is a per-process cache, so it only works with a single worker and a single instance. Move it

@@ -167,6 +167,89 @@ def test_persistent_exceptions_degrades_health_without_killing_the_task(monkeypa
         assert client.get("/health").json()["status"] == "ok"
 
 
+def test_in_flight_attempt_is_awaited_not_mistaken_for_a_completed_check(monkeypatch, heartbeat):
+    """Traffic must not renew the heartbeat by keeping a hung download in flight."""
+    scheduler, clock = heartbeat
+    path = satellites.tle_path()
+    entered = threading.Event()
+    blocked = threading.Event()
+
+    def fetch(url, timeout):
+        entered.set()
+        blocked.wait(timeout=10)
+        return io.BytesIO(TLE.encode())
+
+    monkeypatch.setattr(satellites.urllib.request, "urlopen", fetch)
+    monkeypatch.setattr(main, "start_refresh", real_start_refresh)  # conftest stubs this out
+    monkeypatch.setattr(main, "ABANDON_S", 0.05)
+
+    async def run():
+        real_start_refresh(path)  # a request starts the download (no file yet, so it is due)
+        assert entered.wait(5)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("fresh TLE")  # age is fine now: only the heartbeat can degrade
+        await main._tle_check("scheduled")  # must not claim a completion
+
+    asyncio.run(run())
+    assert scheduler.last_completed_at is None
+    assert scheduler.consecutive_failures == 1  # recorded as an unfinished check, not a skip
+    assert main.health()["status"] == "ok"  # still inside the startup grace window
+    clock.advance(main.TLE_CHECK_GRACE_S + 1)
+    assert main.health()["status"] == "degraded"
+
+    blocked.set()  # let the abandoned thread finish before the test ends
+
+
+def test_start_refresh_errors_do_not_kill_the_task(monkeypatch, heartbeat):
+    """Thread.start() can raise synchronously; that must not end the hourly task."""
+    scheduler, _ = heartbeat
+    observed = []
+
+    def start(path):
+        observed.append(scheduler.consecutive_failures)
+        if len(observed) == 1:  # the startup check, e.g. "can't start new thread"
+            raise RuntimeError("can't start new thread")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("fresh TLE")
+        return finished()
+
+    monkeypatch.setattr(main, "start_refresh", start)
+    monkeypatch.setattr(main, "RETRY_S", 0.01)
+    with TestClient(main.app) as client:
+        wait_until(lambda: len(observed) >= 2)  # the task survived the failed start
+        assert observed[:2] == [0, 1]  # the failure was recorded, then the retry ran
+        wait_until(lambda: scheduler.consecutive_failures == 0)  # the retry cleared it
+        assert client.get("/health").json()["status"] == "ok"
+
+
+def test_a_timed_out_check_does_not_poison_the_next_one(monkeypatch, heartbeat):
+    """A check that stops waiting must not cancel the attempt it shares with the next check."""
+    scheduler, _ = heartbeat
+    path = satellites.tle_path()
+    entered = threading.Event()
+    blocked = threading.Event()
+
+    def fetch(url, timeout):
+        entered.set()
+        blocked.wait(timeout=10)
+        return io.BytesIO(TLE.encode())
+
+    monkeypatch.setattr(satellites.urllib.request, "urlopen", fetch)
+    monkeypatch.setattr(main, "start_refresh", real_start_refresh)  # conftest stubs this out
+    monkeypatch.setattr(main, "ABANDON_S", 0.01)  # shorter than satellites.ABANDON_S on purpose
+
+    async def run():
+        real_start_refresh(path)  # a request starts the hung download
+        assert entered.wait(5)
+        await main._tle_check("scheduled")  # gives up waiting
+        await main._tle_check("scheduled")  # same attempt: must still be an unfinished check
+
+    asyncio.run(run())
+    assert scheduler.consecutive_failures == 2  # both checks failed, neither crashed
+
+    blocked.set()  # let the abandoned thread finish before the test ends
+
+
 def test_shutdown_does_not_wait_for_a_hung_download(monkeypatch):
     """A thread cannot be cancelled, so shutdown must stop waiting instead of joining it."""
     entered = threading.Event()

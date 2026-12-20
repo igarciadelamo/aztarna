@@ -178,16 +178,47 @@ def test_hung_attempt_no_longer_owns_the_slot(monkeypatch, clock):
     assert first is not None
     wait_until(lambda: len(calls) == 1)
 
-    assert satellites.start_refresh(path) is None  # still within the abandon window
+    assert (
+        satellites.start_refresh(path) is first
+    )  # within the window: the same attempt, not a skip
     clock[0] += satellites.ABANDON_S + 1
     second = satellites.start_refresh(path)
-    assert second is not None
+    assert second is not None and second is not first
     second.result(timeout=5)
     assert path.read_text() == TLE
+    assert satellites._in_flight_since is None  # the slot is freed by the attempt that owns it
 
     blocked.set()  # the abandoned attempt finally answers, slowly
     first.result(timeout=5)
     assert path.read_text() == TLE
+
+
+def test_abandoned_attempt_cannot_overwrite_a_newer_download(monkeypatch, clock):
+    """A slow attempt must not republish stale data over the attempt that superseded it."""
+    path = satellites.tle_path()
+    blocked = threading.Event()
+    calls = []
+
+    def fetch(url, timeout):
+        calls.append(1)
+        if len(calls) == 1:
+            blocked.wait(10)  # A reads slowly and would publish old data
+            return io.BytesIO(b"ISS (ZARYA)\n25544 OLD RESPONSE\n")
+        return io.BytesIO(b"ISS (ZARYA)\n25544 NEW RESPONSE\n")
+
+    monkeypatch.setattr(satellites.urllib.request, "urlopen", fetch)
+    monkeypatch.setattr(satellites, "RETRY_S", 0)  # isolate the generation guard from the throttle
+    first = satellites.start_refresh(path)
+    wait_until(lambda: len(calls) == 1)
+
+    clock[0] += satellites.ABANDON_S + 1
+    second = satellites.start_refresh(path)
+    second.result(timeout=5)
+    assert "NEW RESPONSE" in path.read_text()
+
+    blocked.set()  # A finally answers
+    first.result(timeout=5)
+    assert "NEW RESPONSE" in path.read_text()
 
 
 def test_request_refresh_does_not_reset_the_scheduler_heartbeat(monkeypatch, heartbeat):

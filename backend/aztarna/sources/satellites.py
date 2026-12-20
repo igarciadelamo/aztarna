@@ -42,23 +42,27 @@ def tle_path() -> Path:
 
 _lock = threading.Lock()
 _last_attempt = 0.0
-_attempt = 0  # generation, so an abandoned thread cannot free a newer attempt's slot
+_attempt = 0  # generation: an abandoned thread must never publish over a newer attempt
 _in_flight_since: float | None = None  # monotonic start of the attempt that owns the slot
+_in_flight_future: concurrent.futures.Future | None = None  # that attempt's result
 _monotonic = time.monotonic  # apart from `time` so tests can fake the throttle clock
 
 
 def start_refresh(path: Path) -> concurrent.futures.Future | None:
     """Start a CelesTrak download in a daemon thread when one is due. Never blocks, never joins.
 
-    Returns a future that resolves when the attempt finishes, or None when nothing was started (the
-    file is fresh, the retry throttle is active, or another attempt still owns the slot). Downloading
-    in a daemon thread is deliberate: asyncio cannot cancel a thread, so the only honest answer to a
-    stuck fetch is to stop waiting for it (issue #36).
+    Returns the future of the attempt that owns the download — one just started, or the one already
+    in flight — and None when nothing is due (fresh file or retry throttle). A reader ignores it; the
+    scheduled check awaits it, so an in-flight attempt is never mistaken for a completed check.
+    Downloading in a daemon thread is deliberate: asyncio cannot cancel a thread, so the only honest
+    answer to a stuck fetch is to stop waiting for it (issue #36).
     """
-    global _last_attempt, _attempt, _in_flight_since
+    global _last_attempt, _attempt, _in_flight_since, _in_flight_future
     with _lock:  # state only: no network I/O under this lock, so readers are never queued behind it
         if _in_flight_since is not None and _monotonic() - _in_flight_since < ABANDON_S:
-            return None
+            return (
+                _in_flight_future  # hand back the running attempt: it has not finished either way
+            )
         fresh = path.exists() and time.time() - path.stat().st_mtime < REFRESH_S
         if fresh or time.time() - _last_attempt < RETRY_S:
             return None
@@ -66,12 +70,13 @@ def start_refresh(path: Path) -> concurrent.futures.Future | None:
         _attempt += 1
         attempt = _attempt
         _in_flight_since = _monotonic()
-
-    future: concurrent.futures.Future = concurrent.futures.Future()
+        future: concurrent.futures.Future = concurrent.futures.Future()
+        _in_flight_future = future
 
     def run() -> None:
+        global _in_flight_since, _in_flight_future
         try:
-            _download(path)
+            _download(path, attempt)
         except BaseException as exc:  # a bug must not vanish inside a thread
             log.exception("TLE download raised")
             if not future.done():  # the waiter gave up: a cancelled future stays cancelled
@@ -81,8 +86,9 @@ def start_refresh(path: Path) -> concurrent.futures.Future | None:
                 future.set_result(None)
         finally:
             with _lock:
-                if _attempt == attempt:  # never free a newer attempt's slot
+                if _attempt == attempt:  # never touch a newer attempt's state
                     _in_flight_since = None
+                    _in_flight_future = None
 
     threading.Thread(target=run, name="tle-download", daemon=True).start()
     return future
@@ -93,7 +99,7 @@ def refresh_tle(path: Path) -> None:
     start_refresh(path)
 
 
-def _download(path: Path) -> None:
+def _download(path: Path, attempt: int) -> None:
     """Fetch and atomically replace the TLE file. Any failure keeps the previous file."""
     try:
         with urllib.request.urlopen(TLE_URL, timeout=10) as response:
@@ -104,13 +110,21 @@ def _download(path: Path) -> None:
         # One temp file per attempt: an abandoned thread that finally answers must not write into
         # the same file as the attempt that replaced it.
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix="stations.", suffix=".tmp")
+        published = False
         try:
             with os.fdopen(fd, "w") as handle:
                 handle.write(text)
-            Path(tmp).replace(path)  # atomic: readers never see a half-written file
-        except BaseException:
-            Path(tmp).unlink(missing_ok=True)
-            raise
+            with _lock:
+                # A slow attempt must not publish over the newer one that superseded it: that would
+                # restore stale orbit data and give it a fresh mtime for another REFRESH_S.
+                if _attempt == attempt:
+                    Path(tmp).replace(path)  # atomic: readers never see a half-written file
+                    published = True
+                else:
+                    log.warning("TLE attempt %s superseded; keeping the newer file", attempt)
+        finally:
+            if not published:
+                Path(tmp).unlink(missing_ok=True)
     except Exception:
         log.exception("CelesTrak fetch failed; keeping previous TLE file")
 

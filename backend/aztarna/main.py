@@ -33,16 +33,27 @@ async def _tle_check(origin: str) -> None:
     window after which the attempt stops owning the slot: past it, a later check may retry.
     """
     tle_scheduler.started()
-    attempt = start_refresh(tle_path())
-    if attempt is None:  # fresh file, retry throttle, or an attempt that still owns the slot
+    try:
+        attempt = start_refresh(tle_path())  # also inside: Thread.start() can raise
+    except Exception as exc:  # a broken start must not kill the background task
+        tle_scheduler.failed(exc)
+        log.exception("TLE check could not start (origin=%s)", origin)
+        return
+    if attempt is None:  # nothing due (fresh file or retry throttle): the check did run
         tle_scheduler.completed()
         return
     try:
-        await asyncio.wait_for(asyncio.wrap_future(attempt), ABANDON_S)
-    except TimeoutError:
-        # The thread keeps running but no longer blocks later checks: do not record a completion.
-        tle_scheduler.failed(TimeoutError("TLE download unfinished"))
-        log.warning("TLE download unfinished after %ss (origin=%s); abandoned", ABANDON_S, origin)
+        # asyncio.wait, not wait_for: the attempt's future is shared with whoever started it, so it
+        # must not be cancelled just because this check stopped waiting.
+        wrapped = asyncio.wrap_future(attempt)
+        done, _ = await asyncio.wait({wrapped}, timeout=ABANDON_S)
+        if not done:
+            tle_scheduler.failed(TimeoutError("TLE download unfinished"))
+            log.warning(
+                "TLE download unfinished after %ss (origin=%s); abandoned", ABANDON_S, origin
+            )
+            return
+        wrapped.result()  # a bug inside the download thread surfaces here
     except Exception as exc:  # a broken check must not kill the background task
         tle_scheduler.failed(exc)
         log.exception("TLE check raised (origin=%s)", origin)
