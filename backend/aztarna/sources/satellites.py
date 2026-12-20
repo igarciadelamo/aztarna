@@ -1,8 +1,10 @@
 """ISS and Tiangong passes: CelesTrak TLEs propagated with Skyfield (SGP4)."""
 
+import concurrent.futures
 import io
 import logging
 import os
+import tempfile
 import threading
 import time
 import urllib.request
@@ -24,6 +26,9 @@ TLE_URL = "https://celestrak.org/NORAD/elements/gp.php?GROUP=stations&FORMAT=TLE
 TRACKED = {25544: ("ISS", -1.9), 48274: ("TIANGONG", -0.2)}
 REFRESH_S = 24 * 3600  # CelesTrak asks for at most a few downloads a day
 RETRY_S = 3600  # after a failed fetch, don't retry on every request
+# An attempt that has not finished after this long is abandoned: its thread keeps running (threads
+# cannot be killed) but stops owning the slot, so later checks are not wedged behind it.
+ABANDON_S = 60  # 6x urlopen's timeout; the unbounded part is name resolution
 MAX_TLE_AGE = timedelta(days=7)  # older than this, pass times are unreliable: emit nothing
 MIN_ALT_DEG = 10
 SUN_DEG = -6
@@ -37,27 +42,77 @@ def tle_path() -> Path:
 
 _lock = threading.Lock()
 _last_attempt = 0.0
+_attempt = 0  # generation, so an abandoned thread cannot free a newer attempt's slot
+_in_flight_since: float | None = None  # monotonic start of the attempt that owns the slot
+_monotonic = time.monotonic  # apart from `time` so tests can fake the throttle clock
+
+
+def start_refresh(path: Path) -> concurrent.futures.Future | None:
+    """Start a CelesTrak download in a daemon thread when one is due. Never blocks, never joins.
+
+    Returns a future that resolves when the attempt finishes, or None when nothing was started (the
+    file is fresh, the retry throttle is active, or another attempt still owns the slot). Downloading
+    in a daemon thread is deliberate: asyncio cannot cancel a thread, so the only honest answer to a
+    stuck fetch is to stop waiting for it (issue #36).
+    """
+    global _last_attempt, _attempt, _in_flight_since
+    with _lock:  # state only: no network I/O under this lock, so readers are never queued behind it
+        if _in_flight_since is not None and _monotonic() - _in_flight_since < ABANDON_S:
+            return None
+        fresh = path.exists() and time.time() - path.stat().st_mtime < REFRESH_S
+        if fresh or time.time() - _last_attempt < RETRY_S:
+            return None
+        _last_attempt = time.time()
+        _attempt += 1
+        attempt = _attempt
+        _in_flight_since = _monotonic()
+
+    future: concurrent.futures.Future = concurrent.futures.Future()
+
+    def run() -> None:
+        try:
+            _download(path)
+        except BaseException as exc:  # a bug must not vanish inside a thread
+            log.exception("TLE download raised")
+            if not future.done():  # the waiter gave up: a cancelled future stays cancelled
+                future.set_exception(exc)
+        else:
+            if not future.done():
+                future.set_result(None)
+        finally:
+            with _lock:
+                if _attempt == attempt:  # never free a newer attempt's slot
+                    _in_flight_since = None
+
+    threading.Thread(target=run, name="tle-download", daemon=True).start()
+    return future
 
 
 def refresh_tle(path: Path) -> None:
-    """Download when the file is missing or older than REFRESH_S. On failure keep the old file."""
-    global _last_attempt
-    with _lock:
-        fresh = path.exists() and time.time() - path.stat().st_mtime < REFRESH_S
-        if fresh or time.time() - _last_attempt < RETRY_S:
-            return
-        _last_attempt = time.time()
+    """Request path: start a background refresh when due; the previous file keeps serving."""
+    start_refresh(path)
+
+
+def _download(path: Path) -> None:
+    """Fetch and atomically replace the TLE file. Any failure keeps the previous file."""
+    try:
+        with urllib.request.urlopen(TLE_URL, timeout=10) as response:
+            text = response.read().decode()
+        if "25544" not in text:
+            raise ValueError("ISS missing from CelesTrak response")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # One temp file per attempt: an abandoned thread that finally answers must not write into
+        # the same file as the attempt that replaced it.
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix="stations.", suffix=".tmp")
         try:
-            with urllib.request.urlopen(TLE_URL, timeout=10) as response:
-                text = response.read().decode()
-            if "25544" not in text:
-                raise ValueError("ISS missing from CelesTrak response")
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(text)
-            tmp.replace(path)  # atomic: readers never see a half-written file
-        except Exception:
-            log.exception("CelesTrak fetch failed; keeping previous TLE file")
+            with os.fdopen(fd, "w") as handle:
+                handle.write(text)
+            Path(tmp).replace(path)  # atomic: readers never see a half-written file
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+    except Exception:
+        log.exception("CelesTrak fetch failed; keeping previous TLE file")
 
 
 def tle_age_hours() -> float | None:
@@ -68,7 +123,7 @@ def tle_age_hours() -> float | None:
 
 def read_tle() -> str:
     path = tle_path()
-    refresh_tle(path)
+    refresh_tle(path)  # never blocks: the previous file serves while a download runs
     return path.read_text() if path.exists() else ""
 
 

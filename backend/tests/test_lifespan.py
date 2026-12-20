@@ -1,4 +1,6 @@
 import asyncio
+import concurrent.futures
+import io
 import threading
 import time
 
@@ -7,6 +9,9 @@ from fastapi.testclient import TestClient
 
 from aztarna import main
 from aztarna.sources import satellites
+from aztarna.sources.satellites import start_refresh as real_start_refresh
+
+TLE = "ISS (ZARYA)\n25544 updated orbital data\n"
 
 
 def wait_until(predicate, timeout: float = 5.0) -> None:
@@ -19,41 +24,34 @@ def wait_until(predicate, timeout: float = 5.0) -> None:
     raise AssertionError("condition not reached before the timeout")
 
 
+def finished() -> concurrent.futures.Future:
+    future: concurrent.futures.Future = concurrent.futures.Future()
+    future.set_result(None)
+    return future
+
+
 def test_lifespan_refreshes_tle_without_forecast_requests(monkeypatch):
-    async def run():
-        loop = asyncio.get_running_loop()
-        refreshed = asyncio.Event()
-        calls = []
-        serving_thread = threading.get_ident()
+    calls = []
 
-        def refresh(path):
-            calls.append((path, threading.get_ident()))
-            if len(calls) == 2:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text("updated TLE")
-                loop.call_soon_threadsafe(refreshed.set)
+    def start(path):
+        calls.append(path)
+        if len(calls) >= 2:  # the startup attempt fails, like a broken upstream
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("updated TLE")
+        return finished()
 
-        monkeypatch.setattr(main, "refresh_tle", refresh)
-        monkeypatch.setattr(main, "RETRY_S", 0)
-        before = asyncio.all_tasks()
-        async with main.lifespan(main.app):
-            # A failed startup download must recover even if nobody asks for a forecast.
-            assert main.health()["status"] == "degraded"
-            background = asyncio.all_tasks() - before
-            await asyncio.wait_for(refreshed.wait(), timeout=2)
-            assert main.health()["status"] == "ok"
-            assert len(calls) >= 2
-            assert all(path == satellites.tle_path() for path, _ in calls)
-            assert all(thread != serving_thread for _, thread in calls)
-        assert background
-        assert all(task.cancelled() for task in background)
-
-    asyncio.run(run())
+    monkeypatch.setattr(main, "start_refresh", start)
+    monkeypatch.setattr(main, "RETRY_S", 0.01)
+    with TestClient(main.app) as client:
+        # A failed startup download must recover even if nobody asks for a forecast.
+        wait_until(lambda: client.get("/health").json()["status"] == "ok")
+        assert len(calls) >= 2
+        assert all(path == satellites.tle_path() for path in calls)
 
 
 def test_lifespan_stops_refresh_task_on_exception(monkeypatch):
     async def run():
-        monkeypatch.setattr(main, "refresh_tle", lambda path: None)
+        monkeypatch.setattr(main, "start_refresh", lambda path: None)
         before = asyncio.all_tasks()
         with pytest.raises(RuntimeError, match="serving failed"):
             async with main.lifespan(main.app):
@@ -102,15 +100,24 @@ def test_blocked_refresh_degrades_health_over_http(monkeypatch, heartbeat):
     unblock = threading.Event()
     calls = []
 
-    def refresh(path):
+    def start(path):
+        future: concurrent.futures.Future = concurrent.futures.Future()
         calls.append(1)
         if len(calls) == 1:  # startup warm-up succeeds, so only the heartbeat can degrade
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("fresh TLE")
-            return
-        unblock.wait(timeout=10)
+            future.set_result(None)
+            return future
 
-    monkeypatch.setattr(main, "refresh_tle", refresh)
+        def run():  # a download that hangs in its daemon thread
+            unblock.wait(timeout=10)
+            if not future.done():
+                future.set_result(None)
+
+        threading.Thread(target=run, daemon=True).start()
+        return future
+
+    monkeypatch.setattr(main, "start_refresh", start)
     monkeypatch.setattr(main, "RETRY_S", 0.01)
     with TestClient(main.app) as client:
         wait_until(lambda: len(calls) >= 2)  # the scheduled check is hung by now
@@ -135,14 +142,18 @@ def test_persistent_exceptions_degrades_health_without_killing_the_task(monkeypa
     failing.set()
     calls = []
 
-    def refresh(path):
+    def start(path):
         calls.append(1)
+        future: concurrent.futures.Future = concurrent.futures.Future()
         if failing.is_set():
-            raise RuntimeError("propagation broke")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("fresh TLE")
+            future.set_exception(RuntimeError("propagation broke"))
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("fresh TLE")
+            future.set_result(None)
+        return future
 
-    monkeypatch.setattr(main, "refresh_tle", refresh)
+    monkeypatch.setattr(main, "start_refresh", start)
     monkeypatch.setattr(main, "RETRY_S", 0.01)
     with TestClient(main.app) as client:
         wait_until(lambda: scheduler.consecutive_failures >= 2)  # the task keeps retrying
@@ -154,3 +165,26 @@ def test_persistent_exceptions_degrades_health_without_killing_the_task(monkeypa
         assert scheduler.consecutive_failures == 0
         assert scheduler.last_error is None
         assert client.get("/health").json()["status"] == "ok"
+
+
+def test_shutdown_does_not_wait_for_a_hung_download(monkeypatch):
+    """A thread cannot be cancelled, so shutdown must stop waiting instead of joining it."""
+    entered = threading.Event()
+    unblock = threading.Event()
+
+    def fetch(url, timeout):
+        entered.set()
+        unblock.wait(timeout=10)  # a fetch that has not answered yet
+        return io.BytesIO(TLE.encode())
+
+    monkeypatch.setattr(satellites.urllib.request, "urlopen", fetch)
+    monkeypatch.setattr(main, "start_refresh", real_start_refresh)  # conftest stubs this out
+    monkeypatch.setattr(main, "ABANDON_S", 0.05)  # do not hold the check open for a minute
+    started = time.monotonic()
+    with TestClient(main.app) as client:
+        assert entered.wait(5)  # the startup attempt is stuck inside the fetch
+        assert client.get("/health").status_code == 200
+    assert time.monotonic() - started < 5  # joining the thread would wait for the 10 s fetch
+
+    unblock.set()
+    wait_until(lambda: satellites.tle_path().exists())  # let the abandoned thread finish cleanly
