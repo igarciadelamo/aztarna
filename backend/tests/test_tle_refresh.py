@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from aztarna import main
 from aztarna.sources import satellites
 from aztarna.sources.satellites import refresh_tle
 
@@ -67,3 +68,27 @@ def test_failed_refresh_keeps_file_and_retries_after_one_hour(monkeypatch, clock
     refresh_tle(path)
     assert len(downloads) == 2
     assert path.read_text() == TLE
+
+
+def test_request_refresh_does_not_reset_the_scheduler_heartbeat(monkeypatch, heartbeat):
+    """Traffic must not mask a dead refresh task: only the task itself reports to the heartbeat."""
+    scheduler, clock = heartbeat
+    scheduler.completed()
+    clock.advance(main.TLE_CHECK_GRACE_S + 1)
+    assert scheduler.is_overdue(main.TLE_CHECK_GRACE_S)
+    completed_at = scheduler.last_completed_at
+
+    downloads = []
+
+    def fetch(url, timeout):
+        downloads.append(url)
+        return io.BytesIO(TLE.encode())
+
+    monkeypatch.setattr(satellites, "refresh_tle", refresh_tle)  # the real one, not conftest's
+    monkeypatch.setattr(satellites, "_last_attempt", 0.0)
+    monkeypatch.setattr(satellites.urllib.request, "urlopen", fetch)
+    satellites.read_tle()  # what GET /v1/sky-forecast does
+
+    assert downloads == [satellites.TLE_URL]
+    assert scheduler.last_completed_at == completed_at
+    assert scheduler.is_overdue(main.TLE_CHECK_GRACE_S)

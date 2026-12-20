@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import os
 import time
 from contextlib import asynccontextmanager, suppress
@@ -15,8 +16,29 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from aztarna import tips, weather
 from aztarna.forecast import build_forecast
 from aztarna.models import AppVersionResponse, ForecastResponse, UpdateAction
+from aztarna.operations import TleScheduler
 from aztarna.sources import SOURCES
 from aztarna.sources.satellites import RETRY_S, refresh_tle, tle_age_hours, tle_path
+
+log = logging.getLogger(__name__)
+
+tle_scheduler = TleScheduler()
+
+
+async def _tle_check(origin: str) -> None:
+    """Run one scheduled refresh off the event loop and report it to the heartbeat.
+
+    `refresh_tle` swallows upstream failures, so an exception here is a bug: record it and keep
+    the task alive instead of letting it die silently (issue #34).
+    """
+    tle_scheduler.started()
+    try:
+        await asyncio.to_thread(refresh_tle, tle_path())
+    except Exception as exc:  # a broken check must not kill the background task
+        tle_scheduler.failed(exc)
+        log.exception("TLE check raised (origin=%s)", origin)
+    else:
+        tle_scheduler.completed()
 
 
 async def _refresh_tle_periodically() -> None:
@@ -24,12 +46,13 @@ async def _refresh_tle_periodically() -> None:
         await asyncio.sleep(RETRY_S)
         # refresh_tle skips fresh files and throttles failed attempts. Keep blocking network and
         # filesystem work off the event loop so /health stays responsive during a download.
-        await asyncio.to_thread(refresh_tle, tle_path())
+        await _tle_check("scheduled")
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    await asyncio.to_thread(refresh_tle, tle_path())  # Warm the TLE file before serving requests.
+    tle_scheduler.arm()  # Startup grace window: a fresh task is not overdue before its first run.
+    await _tle_check("startup")  # Warm the TLE file before serving requests.
     refresh_task = asyncio.create_task(_refresh_tle_periodically())
     try:
         yield
@@ -55,15 +78,20 @@ async def bad_request(request: Request, _: RequestValidationError) -> JSONRespon
 
 
 TLE_STALE_HOURS = 48  # daily refresh failing for 2 days: satellite events will soon disappear
+# One hourly check plus I/O margin: past this, a check never completed, so the task is dead or wedged.
+# Without it a dead task stays invisible until the file reaches TLE_STALE_HOURS (#34).
+TLE_CHECK_GRACE_S = 90 * 60
 
 
 @app.get("/health")
 def health() -> dict:
     """Always 200 while the process serves requests. `status: degraded` is for the uptime monitor
-    (keyword alert): CelesTrak refresh failing, or the weather budget spent this hour."""
+    (keyword alert): CelesTrak refresh failing, the refresh task dead or overdue, or the weather
+    budget spent this hour."""
     age = tle_age_hours()
     budget = weather.budget_left()
-    degraded = age is None or age > TLE_STALE_HOURS or budget == 0
+    overdue = tle_scheduler.is_overdue(TLE_CHECK_GRACE_S)
+    degraded = age is None or age > TLE_STALE_HOURS or budget == 0 or overdue
     return {
         "status": "degraded" if degraded else "ok",
         "tle_age_hours": age,
