@@ -37,7 +37,9 @@ that gate.**
    as the authorization decision.
 3. **Trust boundary:** the gate secret. Whoever cannot read it cannot reach the console, which
    covers remote callers, an accidentally published port and local users without root or `docker`
-   access — `/srv/aztarna/*` is mode `600` and `docker inspect` needs the group. It does not protect
+   access. Both copies of the secret are protected: the nginx include is `0600 root:root` (only the
+   master reads configuration) and the app env file is `0600`, readable by the deploy user and by the
+   container's root, not by other accounts on the host. It does not protect
    against root or anyone in the `docker` group; on this host that is the same set of people who can
    already `docker exec` into the app.
 
@@ -110,7 +112,17 @@ callback carrying a wrong or missing nonce is rejected.
 - `--insecure-oidc-allow-unverified-email=false` (default), `--insecure-oidc-skip-nonce=false`
   (default true), `--code-challenge-method=S256` (default empty: PKCE off), `--oidc-email-claim=email`.
 - Scopes: `openid email profile`.
+- **Offline access must be requested explicitly.** Google only issues a refresh token when the
+  authorization request carries `access_type=offline`; the Google provider hardcodes it
+  (`providers/google.go:63-69`), and the generic OIDC provider does not. The legacy flags only cover
+  `acr_values`, `prompt` and `approval_prompt` (`pkg/apis/options/legacy_options.go:815-835`), so
+  `access_type` cannot be added from the environment: the proxy runs with `--alpha-config` and a
+  `loginURLParameters` block declaring `access_type=offline` and `prompt=consent`. Without it,
+  `OIDCProvider.RefreshSession` has nothing to renew with and the session ends when the initial
+  access token expires. `prompt=consent` is also what re-issues a refresh token for an operator who
+  had already authorized the client before this change.
 - Google client: type "Web application", redirect URI
+
   `https://aztarna.igarciadelamo.es/oauth2/callback`. With only identity scopes a project in
   "Testing" does not get the 7-day refresh-token expiry; publishing to "In production" is still
   done before rollout.
@@ -135,7 +147,7 @@ is.
 | Concern | Mechanism | Bound |
 |---|---|---|
 | Cookie lifetime | `--cookie-expire=12h`, `--cookie-secure=true`, `--cookie-httponly=true`, `--cookie-samesite=lax`, host-only, name `_aztarna_ops` | Sliding: renewal extends it, so it is an idle timeout, not an absolute maximum |
-| Renewal | `--cookie-refresh=1h`: the proxy revalidates with the provider and emits a new cookie, relayed by nginx | Hourly |
+| Renewal | `--cookie-refresh=1h`: the proxy revalidates with the provider and emits a new cookie, relayed by nginx. Requires a refresh token, which requires `access_type=offline` (above) | Hourly |
 | Reauthentication | Renewal needs a usable refresh token; the **browser's Google session is irrelevant** to it | Next renewal, if the refresh token is gone or the grant revoked |
 | Console logout | `/oauth2/sign_out` clears the proxy cookie | Immediate, for this browser |
 | Google logout | Ends the browser session at Google; the console session and its refresh token keep working | Not a console logout |
@@ -183,42 +195,62 @@ forwarded unchanged, which is why both must be listed.
 
 ## Logging and privacy
 
-oauth2-proxy logs in three categories and **all three are on by default** (`overview.md`), and the
-auth log line carries the operator's email and client address. The policy:
+oauth2-proxy logs in three categories, **all on by default** (`overview.md`): request, auth and
+standard. Auth lines carry the operator's email and client address, and standard lines carry the
+session: `stored_session.go` wraps refresh failures as
+`error refreshing access token for session (%s)` with `SessionState.String()`, which prints
+`Session{email:… user:… PreferredUsername:…}` (`pkg/apis/sessions/session_state.go:114`).
 
-- All three off in `oauth2-proxy.env` (`_REQUEST_LOGGING=false`, `_AUTH_LOGGING=false`,
-  `_STANDARD_LOGGING=false`), and nginx `access_log off` with `error_log ... crit` on every `server`
-  block for this domain. The proxy's stdout must therefore contain no emails, addresses or tokens.
-- **Diagnosis with logging off**, decided instead of hand-waving: while the console is reachable,
-  diagnosis happens inside it (stable reason codes per section). A *login* that keeps you out cannot
-  be diagnosed from the console, so the documented procedure is to start a temporary diagnostic run
-  of the proxy with `--standard-logging=true --auth-logging=true` and
-  `--auth-logging-format="..."` reduced to status and timestamp only (no email, no remote address),
-  reproduce once, read `docker logs`, then recreate the container with the normal env file. The
-  procedure is in the README with its cleanup step, and it is deliberately manual and short-lived.
-- For Workspace accounts the provider's own admin audit log covers who signed in and when.
-- The console adds no third-party scripts, fonts or analytics, and sends `Cache-Control: no-store`
-  on HTML and JSON.
+Policy, and the mechanism that makes it hold:
+
+- `_REQUEST_LOGGING=false`, `_AUTH_LOGGING=false`, `_STANDARD_LOGGING=false`, and nginx
+  `access_log off` with `error_log … crit` on every `server` block for this domain.
+- Error-level output is gated by the same switch: `logger.Output` returns early when standard
+  logging is disabled, whatever the level (`pkg/logger/logger.go:160-177`). So with all three off,
+  neither the session summary nor the email is written, `docker logs` holds only what Docker itself
+  records, and nothing is forwarded anywhere.
+- **Diagnosing a login with logging off**, and why it stays sanitised: temporarily start the proxy
+  with `--auth-logging=true` only, keeping `--standard-logging=false`, and a reduced
+  `--auth-logging-format` limited to timestamp, status and message. `PrintAuthf` is gated by
+  `authEnabled` and only writes the user field if the template asks for it
+  (`pkg/logger/logger.go`, `PrintAuthf`), while refresh errors keep going through the disabled
+  standard channel. Reproduce, read `docker logs`, then recreate the container with the normal env
+  file. **Never** enable standard logging for this: that is the channel that prints the session.
+- #32 must test it: force a refresh failure during the diagnostic run and assert the operator's
+  email does not appear in `docker logs`.
+- For Workspace accounts the provider's admin audit log covers who signed in and when.
+- The console adds no third-party scripts, fonts or analytics and sends `Cache-Control: no-store` on
+  HTML and JSON.
 
 ## Configuration
 
-| File | Contents |
-|---|---|
-| `/srv/aztarna/aztarna.env` | `MIN_VERSION_CODE`, `LATEST_VERSION_CODE`, `AZTARNA_OPS_GATE`, `AZTARNA_OPS_EMAILS` |
-| `/srv/aztarna/oauth2-proxy.env` | `OAUTH2_PROXY_CLIENT_ID`, `_CLIENT_SECRET`, `_COOKIE_SECRET`, `_PROVIDER=oidc`, `_OIDC_ISSUER_URL=https://accounts.google.com`, `_OIDC_EMAIL_CLAIM=email`, `_REDIRECT_URL`, `_AUTHENTICATED_EMAILS_FILE=/etc/aztarna/authenticated-emails.txt`, `_SET_XAUTHREQUEST=true`, `_CODE_CHALLENGE_METHOD=S256`, `_INSECURE_OIDC_SKIP_NONCE=false`, `_COOKIE_EXPIRE=12h`, `_COOKIE_REFRESH=1h`, `_COOKIE_SECURE=true`, `_COOKIE_SAMESITE=lax`, `_REVERSE_PROXY=true`, `_REQUEST_LOGGING=false`, `_AUTH_LOGGING=false`, `_STANDARD_LOGGING=false`; **no** `EMAIL_DOMAINS` |
-| `/srv/aztarna/ops-auth/authenticated-emails.txt` | one approved address per line, mode `600`; the directory is mounted read-only as a whole |
+| File | Owner / mode | Contents |
+|---|---|---|
+| `/srv/aztarna/aztarna.env` | deploy, `0600` | `MIN_VERSION_CODE`, `LATEST_VERSION_CODE`, `AZTARNA_OPS_GATE`, `AZTARNA_OPS_EMAILS` |
+| `/srv/aztarna/oauth2-proxy.env` | deploy, `0600` | runtime flags: `_PROVIDER=oidc`, `_OIDC_ISSUER_URL`, `_OIDC_EMAIL_CLAIM=email`, `_REDIRECT_URL`, `_AUTHENTICATED_EMAILS_FILE=/etc/aztarna/authenticated-emails.txt`, `_ALPHA_CONFIG=/etc/aztarna/oauth2-proxy.yaml`, `_SET_XAUTHREQUEST=true`, `_CODE_CHALLENGE_METHOD=S256`, `_INSECURE_OIDC_SKIP_NONCE=false`, `_COOKIE_EXPIRE=12h`, `_COOKIE_REFRESH=1h`, `_COOKIE_SECURE=true`, `_COOKIE_SAMESITE=lax`, `_REVERSE_PROXY=true`, `_REQUEST_LOGGING=false`, `_AUTH_LOGGING=false`, `_STANDARD_LOGGING=false`; **no** `EMAIL_DOMAINS` |
+| `/srv/aztarna/ops-auth/oauth2-proxy.yaml` | deploy, `0640` | alpha config: client id/secret, cookie secret, provider `oidc`, issuer, and `loginURLParameters` for `access_type=offline` and `prompt=consent` |
+| `/srv/aztarna/ops-auth/authenticated-emails.txt` | deploy, `0640` | one approved address per line |
+| `/srv/aztarna/ops-auth/` (directory) | deploy, `0750` | mounted read-only at `/etc/aztarna`; the mode gives the deploy user traversal and write, and the container (running as root, the image sets no `USER`) read access. No other host account can traverse it |
+| `/etc/nginx/snippets/aztarna-ops-gate.conf` | root, `0600` | `set $ops_gate …` for the vhost include; read by the master only, so nginx workers never need it and no other account can |
 
-The gate secret lives in exactly two places: the nginx vhost and the app environment. Generate it
-with `openssl rand -hex 32`. Rotation: update both, `nginx -s reload`, recreate the app container.
-Recovery if login breaks: `/health` and `/v1/*` are unaffected; use the temporary diagnostic run
-above and the previous env file.
+Permissions are part of the design because they are part of the trust boundary: the directory needs
+traversal (`0750`), a file-only `0600` on a directory would be a mistake, and a world-readable
+`/etc/nginx/sites-enabled/*` would hand the gate secret to any local user. `#32` verifies both
+directions: the proxy can read its files, and an unprivileged local account cannot read either copy
+of the secret.
+
+The secret is generated with `openssl rand -hex 32`. Rotation: update both copies, `nginx -s reload`,
+recreate the app container. Recovery if login breaks: `/health` and `/v1/*` are unaffected; use the
+sanitised diagnostic run above and the previous env file.
 
 ## Deployment
 
 - oauth2-proxy as a second container, pinned by tag **and** digest
   (`quay.io/oauth2-proxy/oauth2-proxy:<version>@sha256:<digest>`), bound to `127.0.0.1:4180`,
   `--restart unless-stopped`, created once at host setup with `docker run`, with
-  `/srv/aztarna/ops-auth` mounted read-only at `/etc/aztarna`.
+  `/srv/aztarna/ops-auth` mounted read-only at `/etc/aztarna`. The official image sets no `USER`, so
+  it runs as root and reads the `0640` files; if that changes, own the files by the container's uid
+  and keep the directory `0750`.
 - The deploy workflow keeps recreating only the app container, so a backend deploy never touches the
   auth path. No Compose migration for two containers; revisit when a third service appears.
 
@@ -242,9 +274,9 @@ above and the previous env file.
 | Anonymous `/ops` | 302 to `/oauth2/start?rd=/ops` |
 | Anonymous `/ops/api/status` | 401 JSON, never HTML |
 | Expired or invalid session | 401; page offers sign-in again |
-| Operator removed from the file | after `docker restart`, the **next request of the existing session** is 401 |
-| Atomic file replacement (`mv`) without restart | documented as not effective — the test asserts the restart is what revokes |
-| Cookie renewal | the `Set-Cookie` from the subrequest reaches the browser and extends the session |
+| Operator removed from the file | after `docker restart`, the **next request of the existing session** is 401 (before the restart, either outcome is acceptable) |
+| Atomic file replacement (`mv`) | not asserted either way. The watcher usually reloads, but the guarantee under test is the one after the restart |
+| Cookie renewal | with `access_type=offline` in place, the session survives past the initial access token: login → token expiry → refresh → still authenticated, and the `Set-Cookie` from the subrequest reaches the browser |
 | Console logout | cookie cleared; a second browser unaffected |
 | Spoofed `X-Ops-Email` to nginx | ignored; only `auth_request` output is used |
 | `X-Ops-Email` with a permitted address but no `X-Ops-Gate` | 403 |
@@ -252,3 +284,4 @@ above and the previous env file.
 | `/opsX`, `/ops/../v1/…`, trailing-slash variants | no unprotected route to operational data |
 | Proxy down | `/ops*` 503 (JSON for `/ops/api/*`), `/v1/*` and `/health` still serve |
 | Private responses | `Cache-Control: no-store` on HTML and JSON |
+| Diagnostic run | with auth logging on and standard logging off, a forced refresh failure leaves no email in `docker logs` |
