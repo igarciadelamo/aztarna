@@ -28,6 +28,9 @@ plus a dev panel:
 
 - [`docs/data-pipeline-and-sources.md`](docs/data-pipeline-and-sources.md) — external data sources,
   rate limits, fallback behavior and the canonical `NormalizedSkyEvent` format.
+- [`docs/ops-console-auth.md`](docs/ops-console-auth.md) — access control for the planned private
+  `/ops` console: nginx `auth_request` + oauth2-proxy + Google OIDC, exact email allowlist, session
+  and fail-closed rules (#31, implemented by #32).
 
 ## Setup
 
@@ -190,6 +193,12 @@ Android client, so treat it as final.
 
 One container, one volume, one port. nginx terminates TLS and publishes only the proxy; the
 container binds to `127.0.0.1:8000`, so Docker never opens the port past the firewall.
+
+**Private routes:** none exist yet; `/ops` returns 404. The access-control decision for the planned
+operations console is [`docs/ops-console-auth.md`](docs/ops-console-auth.md): it adds a pinned
+oauth2-proxy container on `127.0.0.1:4180` plus `/srv/aztarna/oauth2-proxy.env` and
+`/srv/aztarna/authenticated-emails.txt` (both mode `600`, deploy user), and leaves `/health` and
+`/v1/*` public. Implementation lands with #32.
 
 **One-time host setup.** Docker must be installed before the deploy user is created, because the
 `docker` group does not exist until then. The user's name is arbitrary: it only lives in the
