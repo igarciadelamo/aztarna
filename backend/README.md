@@ -196,9 +196,20 @@ container binds to `127.0.0.1:8000`, so Docker never opens the port past the fir
 
 **Private routes:** none exist yet; `/ops` returns 404. The access-control decision for the planned
 operations console is [`docs/ops-console-auth.md`](docs/ops-console-auth.md): it adds a pinned
-oauth2-proxy container on `127.0.0.1:4180` plus `/srv/aztarna/oauth2-proxy.env` and
-`/srv/aztarna/authenticated-emails.txt` (both mode `600`, deploy user), a gate secret shared with
-the app, and leaves `/health` and `/v1/*` public. Implementation lands with #32.
+oauth2-proxy container on `127.0.0.1:4180` plus `/srv/aztarna/oauth2-proxy.env` and the read-only
+directory `/srv/aztarna/ops-auth/` (mode `600`, deploy user) holding the email allowlist, a gate
+secret shared with the app, and leaves `/health` and `/v1/*` public. Implementation lands with #32.
+
+Two operational rules that follow from it, so nobody has to rediscover them:
+
+- **Revoking an operator:** edit `/srv/aztarna/ops-auth/authenticated-emails.txt`, then
+  `docker restart aztarna-ops-auth`. The next request of an existing session is refused (401). The
+  file is mounted as a *directory* on purpose: a single-file bind mount keeps the old inode when the
+  list is replaced atomically, and the proxy has no reload signal.
+- **Diagnosing a login:** proxy logging is off. A login that keeps an operator out cannot be read
+  from the console, so start the proxy once with `--standard-logging=true --auth-logging=true` and a
+  reduced auth-log format that omits the email and the client address, reproduce, read `docker
+  logs`, then recreate the container with the normal env file. Temporary and manual by design.
 
 **One-time host setup.** Docker must be installed before the deploy user is created, because the
 `docker` group does not exist until then. The user's name is arbitrary: it only lives in the
