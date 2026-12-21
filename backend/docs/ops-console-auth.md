@@ -38,8 +38,8 @@ that gate.**
 3. **Trust boundary:** the gate secret. Whoever cannot read it cannot reach the console, which
    covers remote callers, an accidentally published port and local users without root or `docker`
    access. Both copies of the secret are protected: the nginx include is `0600 root:root` (only the
-   master reads configuration) and the app env file is `0600`, readable by the deploy user and by the
-   container's root, not by other accounts on the host. It does not protect
+   master reads configuration) and the app env file is `0600`, readable by the deploy user and by
+   the container's uid through its env file, not by other accounts on the host. It does not protect
    against root or anyone in the `docker` group; on this host that is the same set of people who can
    already `docker exec` into the app.
 
@@ -209,48 +209,110 @@ Policy, and the mechanism that makes it hold:
   logging is disabled, whatever the level (`pkg/logger/logger.go:160-177`). So with all three off,
   neither the session summary nor the email is written, `docker logs` holds only what Docker itself
   records, and nothing is forwarded anywhere.
-- **Diagnosing a login with logging off**, and why it stays sanitised: temporarily start the proxy
-  with `--auth-logging=true` only, keeping `--standard-logging=false`, and a reduced
-  `--auth-logging-format` limited to timestamp, status and message. `PrintAuthf` is gated by
-  `authEnabled` and only writes the user field if the template asks for it
-  (`pkg/logger/logger.go`, `PrintAuthf`), while refresh errors keep going through the disabled
-  standard channel. Reproduce, read `docker logs`, then recreate the container with the normal env
-  file. **Never** enable standard logging for this: that is the channel that prints the session.
+- **Diagnosing a login with logging off.** Auth messages also embed the session: a successful login
+  calls `PrintAuthf(session.Email, req, AuthSuccess, "Authenticated via OAuth2: %s", session)`
+  (`oauthproxy.go:993`) and `SessionState.String()` prints `Session{email:…}`; the failed-validation
+  and removal paths do the same. Omitting `{{.User}}` is therefore not enough: the message itself
+  carries the address.
+  The safe diagnostic is `--auth-logging=true` with `--auth-logging-format` reduced to
+  **timestamp and status only** — no `{{.User}}` and no `{{.Message}}` — and `--standard-logging`
+  still off, which also drops the refresh-error channel (`logger.Output`). The cost is explicit:
+  without the message you learn *that* a login was rejected, not *why*, so it is a last resort
+  after the console's own reason codes and the provider audit log. Reproduce, read `docker logs`,
+  then recreate the container with the normal env file. **Never** enable standard logging for this,
+  and never add `{{.Message}}` back.
+- #32 must test the diagnostic on **login success and operator removal**, not only on refresh
+  failures: no configured email may appear in `docker logs` in any of the three cases.
 - #32 must test it: force a refresh failure during the diagnostic run and assert the operator's
   email does not appear in `docker logs`.
 - For Workspace accounts the provider's admin audit log covers who signed in and when.
 - The console adds no third-party scripts, fonts or analytics and sends `Cache-Control: no-store` on
   HTML and JSON.
 
-## Configuration
+## Configuration (validated against the image)
 
-| File | Owner / mode | Contents |
+Split by what the proxy actually reads. **Alpha config is loaded only with the `--alpha-config`
+flag**: `OAUTH2_PROXY_ALPHA_CONFIG` is ignored, which was confirmed by `--config-test` failing with
+`provider missing setting: client-id` while the providers were defined in YAML.
+
+**Core, via environment:**
+
+| Variable | Value |
+|---|---|
+| `OAUTH2_PROXY_COOKIE_SECRET` | 32 bytes (`openssl rand -hex 16`); must be 16/24/32 bytes, not base64 |
+| `OAUTH2_PROXY_COOKIE_SECURE` / `_COOKIE_HTTPONLY` / `_COOKIE_SAMESITE` | `true` / `true` / `lax` |
+| `OAUTH2_PROXY_COOKIE_EXPIRE` / `_COOKIE_REFRESH` | `12h` / `1h` |
+| `OAUTH2_PROXY_AUTHENTICATED_EMAILS_FILE` | `/etc/aztarna/ops-auth/authenticated-emails.txt` |
+| `OAUTH2_PROXY_REDIRECT_URL` | `https://aztarna.igarciadelamo.es/oauth2/callback` |
+| `OAUTH2_PROXY_REVERSE_PROXY` | `true` |
+| `OAUTH2_PROXY_REQUEST_LOGGING` / `_AUTH_LOGGING` / `_STANDARD_LOGGING` | `false` |
+| `OAUTH2_PROXY_EMAIL_DOMAINS` | **absent**, never `*` (`validator.go:80-100`) |
+
+**Alpha, via `/srv/aztarna/ops-auth/oauth2-proxy.yaml`.** Provider, PKCE, nonce, offline access,
+response headers and the listener live here; the equivalent legacy variables are silently ignored
+once alpha config is in use (`OAUTH2_PROXY_CODE_CHALLENGE_METHOD` was ignored, and
+`OAUTH2_PROXY_HTTP_ADDRESS` left the process with no listener: it exited 0 without serving).
+
+```yaml
+server:
+  bindAddress: 0.0.0.0:4180
+providers:
+  - id: google
+    provider: oidc
+    clientID: …            # secret material: the file is 0640, deploy + container group
+    clientSecret: …
+    code_challenge_method: S256        # snake_case here; the legacy env is ignored
+    oidcConfig:
+      issuerURL: https://accounts.google.com
+      emailClaim: email
+      insecureSkipNonce: false         # default is true
+    loginURLParameters:
+      - name: access_type
+        default: [offline]            # Google only issues a refresh token with this
+      - name: prompt
+        default: [consent]            # re-issues a refresh token for an existing grant
+injectResponseHeaders:
+  - name: X-Auth-Request-Email       # replaces the legacy --set-xauthrequest
+    values:
+      - claimSource:
+          claim: email
+```
+
+Verified on `quay.io/oauth2-proxy/oauth2-proxy:v7.15.0`: `--config-test` passes, the process stays
+up, and the login redirect contains `access_type=offline`, `prompt=consent`, a `nonce`, and
+`code_challenge` with `code_challenge_method=S256`. The cookie environment variables still take
+effect alongside alpha config (the startup line reports `expiry:12h0m0s … refresh:after 1h0m0s`).
+`#32` repeats this `--config-test` before touching application code.
+
+**Files and permissions.** The image declares `User=65532` (`docker image inspect` on v7.15.0, the
+distroless `static:nonroot` base), so that uid, not root, must be able to read: a root-only
+assumption breaks startup with `permission denied`.
+
+| Path | Owner / mode | Contents |
 |---|---|---|
 | `/srv/aztarna/aztarna.env` | deploy, `0600` | `MIN_VERSION_CODE`, `LATEST_VERSION_CODE`, `AZTARNA_OPS_GATE`, `AZTARNA_OPS_EMAILS` |
-| `/srv/aztarna/oauth2-proxy.env` | deploy, `0600` | runtime flags: `_PROVIDER=oidc`, `_OIDC_ISSUER_URL`, `_OIDC_EMAIL_CLAIM=email`, `_REDIRECT_URL`, `_AUTHENTICATED_EMAILS_FILE=/etc/aztarna/authenticated-emails.txt`, `_ALPHA_CONFIG=/etc/aztarna/oauth2-proxy.yaml`, `_SET_XAUTHREQUEST=true`, `_CODE_CHALLENGE_METHOD=S256`, `_INSECURE_OIDC_SKIP_NONCE=false`, `_COOKIE_EXPIRE=12h`, `_COOKIE_REFRESH=1h`, `_COOKIE_SECURE=true`, `_COOKIE_SAMESITE=lax`, `_REVERSE_PROXY=true`, `_REQUEST_LOGGING=false`, `_AUTH_LOGGING=false`, `_STANDARD_LOGGING=false`; **no** `EMAIL_DOMAINS` |
-| `/srv/aztarna/ops-auth/oauth2-proxy.yaml` | deploy, `0640` | alpha config: client id/secret, cookie secret, provider `oidc`, issuer, and `loginURLParameters` for `access_type=offline` and `prompt=consent` |
-| `/srv/aztarna/ops-auth/authenticated-emails.txt` | deploy, `0640` | one approved address per line |
-| `/srv/aztarna/ops-auth/` (directory) | deploy, `0750` | mounted read-only at `/etc/aztarna`; the mode gives the deploy user traversal and write, and the container (running as root, the image sets no `USER`) read access. No other host account can traverse it |
-| `/etc/nginx/snippets/aztarna-ops-gate.conf` | root, `0600` | `set $ops_gate …` for the vhost include; read by the master only, so nginx workers never need it and no other account can |
+| `/srv/aztarna/ops-auth/` | deploy:65532, `0750` | mounted read-only at `/etc/aztarna` |
+| `/srv/aztarna/ops-auth/oauth2-proxy.yaml` | deploy:65532, `0640` | alpha config above |
+| `/srv/aztarna/ops-auth/authenticated-emails.txt` | deploy:65532, `0640` | one address per line |
+| `/etc/nginx/snippets/aztarna-ops-gate.conf` | root, `0600` | gate secret for the vhost include |
 
-Permissions are part of the design because they are part of the trust boundary: the directory needs
-traversal (`0750`), a file-only `0600` on a directory would be a mistake, and a world-readable
-`/etc/nginx/sites-enabled/*` would hand the gate secret to any local user. `#32` verifies both
-directions: the proxy can read its files, and an unprivileged local account cannot read either copy
-of the secret.
+Checked in this revision, both ways: with the directory `0750 1000:65532` and files `0640`, the
+container uid reads them and `--config-test` passes; changing the group to `1000` produces
+`permission denied`, which is the failure mode a `0600` directory or a root-only file would cause.
+The directory needs traversal, the secret's two copies stay unreadable to other host accounts, and
+root or the `docker` group can still read everything — that is the boundary stated above.
 
-The secret is generated with `openssl rand -hex 32`. Rotation: update both copies, `nginx -s reload`,
-recreate the app container. Recovery if login breaks: `/health` and `/v1/*` are unaffected; use the
-sanitised diagnostic run above and the previous env file.
+The gate secret is generated with `openssl rand -hex 32`. Rotation: update both copies,
+`nginx -s reload`, recreate the app container. Recovery if login breaks: `/health` and `/v1/*` are
+unaffected; use the sanitised diagnostic above and the previous files.
 
 ## Deployment
 
 - oauth2-proxy as a second container, pinned by tag **and** digest
   (`quay.io/oauth2-proxy/oauth2-proxy:<version>@sha256:<digest>`), bound to `127.0.0.1:4180`,
   `--restart unless-stopped`, created once at host setup with `docker run`, with
-  `/srv/aztarna/ops-auth` mounted read-only at `/etc/aztarna`. The official image sets no `USER`, so
-  it runs as root and reads the `0640` files; if that changes, own the files by the container's uid
-  and keep the directory `0750`.
+  `/srv/aztarna/ops-auth` mounted read-only at `/etc/aztarna`. The image runs as uid `65532`, so the mounted files are
+  owned `deploy:65532` with `0640` and the directory `0750` (see Configuration).
 - The deploy workflow keeps recreating only the app container, so a backend deploy never touches the
   auth path. No Compose migration for two containers; revisit when a third service appears.
 
@@ -284,4 +346,6 @@ sanitised diagnostic run above and the previous env file.
 | `/opsX`, `/ops/../v1/…`, trailing-slash variants | no unprotected route to operational data |
 | Proxy down | `/ops*` 503 (JSON for `/ops/api/*`), `/v1/*` and `/health` still serve |
 | Private responses | `Cache-Control: no-store` on HTML and JSON |
-| Diagnostic run | with auth logging on and standard logging off, a forced refresh failure leaves no email in `docker logs` |
+| Diagnostic run | with auth logging on (timestamp and status only) and standard logging off, neither a successful login, nor a refused one, nor an operator removal leaves an email in `docker logs` |
+| Config validity | the alpha config passes `--config-test` on the pinned image, and the login redirect carries `access_type=offline`, `prompt=consent`, `nonce` and `code_challenge` with `S256` |
+| Container permissions | uid 65532 reads the alpha config and the allowlist; changing the group makes it fail with `permission denied` |
