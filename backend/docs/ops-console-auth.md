@@ -4,6 +4,11 @@
   [#31](https://github.com/igarciadelamo/aztarna/issues/31); implemented by
   [#32](https://github.com/igarciadelamo/aztarna/issues/32)
 - **Date:** 2026-12-21
+- **Verified against:** oauth2-proxy `master` at `b5f2ba9` (2026-12-01) — `validator.go`,
+  `oauthproxy.go` (`getAuthenticatedSession`), `pkg/watcher/watcher.go`,
+  `pkg/app/redirect/validator.go` — and `docs/docs/configuration/overview.md` (flag defaults).
+  Pin the tag and re-read these files before implementing #32; every claim below that depends on
+  behaviour carries the file it comes from.
 
 ## Context
 
@@ -11,184 +16,208 @@
 failures, the weather budget and partial forecast failures. Only a handful of explicitly approved
 email addresses may read it. Product users, UptimeRobot and the Android client must be unaffected.
 
-Today production is one FastAPI container (one worker, one TLE volume) bound to
-`127.0.0.1:8000`, behind the nginx that already terminates TLS and disables access logs. The backend
-has no login, user database, session system or OAuth client, and three runtime dependencies.
+Production is one FastAPI container (one worker, one TLE volume) bound to `127.0.0.1:8000`, behind
+the nginx that terminates TLS and disables access logs. The backend has no login, user database,
+session system or OAuth client, and three runtime dependencies.
 
 ## Decision
 
-**Authenticate at the ingress with nginx `auth_request` against a pinned oauth2-proxy, using Google
-as the OpenID provider and an exact email allowlist.** The backend stays free of authentication code.
-Because the container port is reachable from the host, the backend also refuses `/ops` unless nginx
-stamps the approved identity on the request, so a loopback request cannot bypass the boundary.
+**Gate `/ops` at nginx with `auth_request` against a pinned oauth2-proxy (Google OIDC, exact email
+allowlist), and give the backend a proof that a request came through that gate.**
 
-Rejected: in-app OIDC (FastAPI + an OIDC library). It keeps the deployment to one container, but it
-makes the application own callback, session, CSRF and token validation for a page that only three
-people will read, adds security dependencies to a service that currently has none, and duplicates a
-solved problem. oauth2-proxy is maintained, pinned, and confines all of that to a component whose
-only job is authentication.
+Two independent barriers remain, but they are not "the proxy checks emails and the backend repeats
+it":
 
-| | A. nginx `auth_request` + oauth2-proxy | B. FastAPI + OIDC library |
+1. **Who may enter:** oauth2-proxy, with `--authenticated-emails-file` as the **only** authorization
+   source. `--email-domain` must stay unset: `*` sets `allowAll` and makes the validator accept any
+   email (`validator.go:80-100`), file included.
+2. **Did it come through nginx:** the backend accepts `/ops*` only when the request carries
+   `X-Ops-Gate`, a shared secret known to nginx and to the app's environment, compared in constant
+   time. The identity header is informational for display and audit inside the page; it is not the
+   authorization decision.
+
+The host is the trust boundary and this design does not pretend otherwise: anyone who can open
+`127.0.0.1:8000` can read `/srv/aztarna/*` and use Docker. What the gate secret buys is protection
+against the realistic accident — the port published by mistake, or a rogue reverse proxy in front of
+the app — because a remote caller cannot know the secret. It does not buy anything against a host
+attacker, and no compensating control does.
+
+## Why not in-app OIDC
+
+The comparison below counts both sides fully. Option A is not "free": it moves complexity out of
+Python into nginx, a second container, cookie plumbing through `auth_request`, and a two-file
+allowlist.
+
+| | A. nginx `auth_request` + oauth2-proxy | B. FastAPI + Authlib |
 |---|---|---|
-| Existing nginx | Keeps TLS/proxying and gains the gate | Unchanged |
-| Identity verification | Delegated to oauth2-proxy | Implemented by the library in-process |
-| Email allowlist | Proxy file, plus the backend's header guard | Application code |
-| Sessions | Proxy-owned HttpOnly cookie | Backend-owned session store or signed cookie |
-| Deployment | One extra pinned container + nginx locations | No new container, new runtime dependencies |
-| App complexity | One small guard on `/ops` | Callback, state/nonce/PKCE wiring, session, CSRF |
-| Maintenance | Pin and watch one proxy release stream | Watch the library, keep the wiring correct |
-| Privacy | Operator traffic reaches the provider, never the product path | Same, but tokens live in the app process |
-| Cost | ~20 MB RSS, one more secret set | None |
+| Protocol, tokens, sessions | Inside a maintained proxy with its own release cycle | Inside the app: `Authlib` + Starlette `SessionMiddleware`, callback route, session store |
+| App complexity | One guard checking the gate secret; no auth code | Callback, state/nonce/PKCE wiring, session signing/rotation, redirect handling, token refresh |
+| nginx complexity | `auth_request`, identity and gate headers, redirect vs JSON on 401, 5xx mapping, `Set-Cookie` relay | Unchanged |
+| New services | One container (~20 MB RSS) to provision, upgrade, pin and diagnose | None |
+| New runtime dependencies | None in the app | `authlib` (+ session middleware), and their upgrades |
+| Failure surface | Proxy down, nginx misrouting, cookie refresh not relayed | App restart drops sessions unless a store is added; a bug in the callback is a bug in the product process |
+| Privacy | Operator credentials and tokens never enter the product process | Same provider traffic, but tokens live inside FastAPI |
+| Maintenance | One proxy release stream + nginx config | One Python library + security wiring that we own |
 
-## Topology
+Authlib is a credible choice and was not dismissed for "being more code": it delegates most of the
+protocol. The deciding factor is **where tokens live**. The astronomical service handles rounded
+coordinates and nothing personal; keeping OAuth tokens out of that process is worth a second
+container for a page three people read. If the priority were minimising the number of operational
+pieces, B with Authlib would be the better answer, and this decision should be revisited if the
+proxy becomes a maintenance burden.
+
+## Topology and request flow
 
 ```text
 Browser (operator)
-  │  https://aztarna.igarciadelamo.es/ops
+  │  GET https://aztarna.igarciadelamo.es/ops
   ▼
-nginx  ── auth_request ──► oauth2-proxy  127.0.0.1:4180  (provider: Google)
-  │  on 401 (HTML) redirect to /oauth2/start?rd=…
-  │  on 401 (/ops/api/*) return 401 JSON
-  │  on 502 (proxy down) return 503, never proxy upstream
+nginx ── auth_request /oauth2/auth ──► oauth2-proxy 127.0.0.1:4180 (Google OIDC)
+  │                                        │ 202 + X-Auth-Request-Email   (--set-xauthrequest)
+  │  ┌─ 401 + Accept: text/html ──► 302 /oauth2/start?rd=<local path>
+  │  ├─ 401 + /ops/api/* ────────► 401 {"error":"UNAUTHENTICATED"}
+  │  └─ 5xx from the subrequest ─► 503 (error_page mapping, see Fail-closed)
   │
-  │  approved: proxy_set_header X-Ops-Email <verified email>   (any client copy is stripped)
+  │  approved: proxy_set_header X-Ops-Gate <secret>;
+  │            proxy_set_header X-Ops-Email $auth_user;
   ▼
-FastAPI container 127.0.0.1:8000  ── refuses /ops when X-Ops-Email is absent or not allowlisted
-                                   ── /v1/* and /health unchanged, no auth
+FastAPI 127.0.0.1:8000 ── /ops* requires X-Ops-Gate; /v1/* and /health need nothing
 ```
 
-Who does what:
+`auth_request_set $auth_user $upstream_http_x_auth_request_email;` only works with
+`--set-xauthrequest=true` (default false). The refreshed session cookie must be relayed to the
+browser explicitly: `auth_request_set $session_cookie $upstream_http_set_cookie;` plus a
+conditional `add_header Set-Cookie $session_cookie;`. Without it the cookie is never renewed and the
+operator is logged out when `--cookie-expire` elapses mid-use. `#32` must add a test for that.
 
-| Step | Owner |
-|---|---|
-| TLS, routing, log suppression | nginx (unchanged policy) |
-| Provider login, callback at `/oauth2/callback`, session cookie | oauth2-proxy |
-| Identity verification (issuer, audience, verified email) | oauth2-proxy |
-| Exact email authorization | oauth2-proxy (`--authenticated-emails-file`) **and** the backend's allowlist header check |
-| Authorizing `/ops` HTML and `/ops/api/*` | nginx `auth_request` + backend header guard |
+## Identity provider and authorization
 
-## Identity provider
-
-Google OIDC (`--provider=google`, `--oidc-issuer-url=https://accounts.google.com`).
-
-- Google accounts can be registered with a non-Gmail address, so an operator is not forced to own a
-  Gmail mailbox. The allowlist is still an exact address, never a domain: `--email-domain=*` combined
-  with `--authenticated-emails-file` means "any verified Google identity, but only these addresses".
-- Scopes: `openid email` only. No Drive, Gmail, contacts or calendar.
-- The email must be verified by the provider. oauth2-proxy is run with
-  `--insecure-oidc-allow-unverified-email=false` (default) so an unverified claim cannot pass.
-- Matching is exact and case-insensitive on the address as Google returns it; no alias, plus-address
-  or dot normalization is implemented by us.
-- Setup: an OAuth client of type "Web application" in a Google Cloud project, one authorized redirect
-  URI (`https://aztarna.igarciadelamo.es/oauth2/callback`), publishing status "In production" once
-  every operator has logged in at least once while it was in "Testing" with them as test users.
-  Leaving it in "Testing" would expire refresh tokens every 7 days and break sessions weekly.
+- Google OIDC, `--provider=google`, `--oidc-issuer-url=https://accounts.google.com`.
+- **Authorization source: `--authenticated-emails-file` only.** No `--email-domain` value at all,
+  because any domain or `*` is OR-ed with the file (`validator.go:88-100`). If the variable is
+  present but empty, it must be removed rather than set: `OAUTH2_PROXY_EMAIL_DOMAINS` unset.
+- Google accounts may use a non-Gmail address; authorization is an exact, case-insensitive address
+  match, normalised only by lowercasing (`validator.go:40`). No alias or dot rules.
+- `--insecure-oidc-allow-unverified-email=false` (default): an unverified claim cannot pass.
+- `--code-challenge-method=S256`. Default is empty, so PKCE would simply be off.
+- `--insecure-oidc-skip-nonce=false`. Default is **true**, i.e. nonce verification is skipped
+  unless we ask for it.
+- Scopes: `openid email profile` (the identity scopes). Nothing else.
+- Google client: type "Web application", redirect URI
+  `https://aztarna.igarciadelamo.es/oauth2/callback`. With only these identity scopes, a project in
+  "Testing" does not get the 7-day refresh-token expiry that applies to sensitive scopes, but
+  publishing to "In production" is still the intended end state; do it before rollout rather than
+  relying on that exception.
 
 ## Protected paths
 
-| Path | Behaviour |
-|---|---|
-| `/ops`, `/ops/` | HTML console. Unauthenticated → `302 /oauth2/start?rd=<path>` |
-| `/ops/api/*` | JSON snapshot. Unauthenticated → `401 {"error":"UNAUTHENTICATED"}` (never HTML) |
-| `/oauth2/*` | The proxy's own login, callback, sign-out and static assets; nothing else is routed there |
-| `/v1/*`, `/health`, `/docs`, `/openapi.json` | Public, exactly as today |
+| Path | Anonymous | Notes |
+|---|---|---|
+| `/ops`, `/ops/` | `302 /oauth2/start?rd=<local path>` | HTML only |
+| `/ops/api/*` | `401 {"error":"UNAUTHENTICATED"}` | never HTML, `Cache-Control: no-store` |
+| `/oauth2/*` | proxy login, callback, sign-out | nothing else routed there |
+| `/v1/*`, `/health`, `/docs`, `/openapi.json` | public, unchanged | no auth |
 
-nginx matches the three private prefixes explicitly (`location = /ops`, `location /ops/`) and the
-comment in `deploy/nginx-site.conf` records why: a future `/opsomething` route must not inherit auth
-silently, and a missing trailing slash must not bypass it.
+nginx matches `location = /ops` and `location /ops/` explicitly: a sibling like `/opsomething` must
+not silently inherit the gate, and a missing trailing slash must not skip it. Redirects: oauth2-proxy
+validates `rd` as a local path (no `//`, no `/..`) and rejects other hosts because
+`--whitelist-domain` is unset (`pkg/app/redirect/validator.go`). It does **not** restrict `rd` to
+`/ops`; any local path is accepted. That is accepted and documented, not promised away.
 
-## Session and browser security
+## Session, renewal and revocation
 
-- Cookie: `--cookie-name=_aztarna_ops`, `--cookie-secure=true`, `--cookie-httponly=true`,
-  `--cookie-samesite=lax`, no `--cookie-domain` (host-only), `--cookie-expire=12h`,
-  `--cookie-refresh=1h` so the provider is reconsulted hourly.
-- oauth2-proxy owns OIDC state, nonce, PKCE and login CSRF; the backend never sees a token.
-- Terminal sign-out is the proxy's `/oauth2/sign_out` followed by the Google session; the console
-  tells the operator that a full sign-out also ends the Google session.
-- **Revocation window:** editing `authenticated-emails.txt` and restarting the proxy blocks new
-  logins immediately; an existing session survives until its cookie expires (≤ 12 h) because
-  oauth2-proxy keeps its own session. To cut access off at once, rotate `OAUTH2_PROXY_COOKIE_SECRET`
-  and restart, which invalidates every session.
-- Post-login redirects: only `rd` values that start with `/ops` are accepted
-  (`--whitelist-domain` unset, `--skip-provider-button` off).
-- Sensitive responses carry `Cache-Control: no-store` (nginx for `/ops*`, FastAPI for `/ops/api/*`).
-- No token in `localStorage`, no token in query strings, no shareable links: the session is a
-  HttpOnly cookie on this host only.
+These are four different things and the ADR keeps them apart:
+
+| Concern | Mechanism | Bound |
+|---|---|---|
+| Cookie lifetime | `--cookie-expire=12h`, `--cookie-secure=true`, `--cookie-httponly=true`, `--cookie-samesite=lax`, host-only (no `--cookie-domain`), name `_aztarna_ops` | Sliding: each renewal extends it, so it is an idle timeout, not an absolute maximum |
+| Renewal | `--cookie-refresh=1h`: the proxy revalidates with Google and emits a new cookie, relayed by nginx | Hourly |
+| Reauthentication | If Google's session or refresh token is gone, renewal fails and the session is dropped | Next renewal |
+| Revocation | Edit `authenticated-emails.txt`. fsnotify reloads the map (`validator.go:30-40`) and `getAuthenticatedSession` re-runs the validator on **every** request, clearing the cookie when the email is no longer allowed (`oauthproxy.go:1179-1216`) | Next request; no restart, no 12 h window |
+
+- There is no absolute session maximum in oauth2-proxy. To cut every operator off immediately, rotate
+  `OAUTH2_PROXY_COOKIE_SECRET` and recreate the proxy container; this is the emergency path, not the
+  routine one.
+- The backend's own allowlist (`AZTARNA_OPS_EMAILS`) is only used to decide what the page may show
+  about the identity. Changing it means recreating the app container, because an environment change
+  does not reach a running container. The gate secret is what authorizes access, so a stale backend
+  list cannot let someone in.
 
 ## Fail-closed behaviour
 
 | Situation | Result |
 |---|---|
-| Proxy unreachable | `auth_request` gets 502 → nginx answers `503` for `/ops*`; `/v1/*` and `/health` unaffected |
-| No identity header (direct `127.0.0.1:8000/ops`) | Backend answers `403 FORBIDDEN`; the header is only ever set by nginx |
-| Operator not in the allowlist | oauth2-proxy answers 403; the backend would also refuse the email |
-| Missing or invalid auth config | the proxy does not start; `/ops` returns 503; nothing falls back to open |
-| Local development | `/ops` requires `AZTARNA_OPS_DEV_EMAIL`; without it the route does not exist. `/dev` keeps its current `AZTARNA_DEV_UI=1` behaviour and stays 404 in production |
+| Proxy unreachable | The auth subrequest fails with 5xx, which nginx reports as **500** on the main request; the private locations map 500/502/503/504 to `@ops_unavailable`, answering **503** with JSON for `/ops/api/*` and HTML otherwise. #32 must test it, including the JSON/HTML split |
+| No/invalid `X-Ops-Gate` (direct `127.0.0.1:8000/ops`, published port, rogue proxy) | `403 FORBIDDEN` |
+| Operator removed from the file | 403 from the proxy on the next request; the backend never sees it |
+| Bad cookie, expired session, failed state/nonce | 401 as anonymous; the page shows "session expired, sign in again" |
+| Missing or invalid proxy config | the proxy refuses to start; `/ops*` answers 503; nothing falls back to open |
+| Local development | `/ops` exists only with `AZTARNA_OPS_DEV_EMAIL` and `AZTARNA_OPS_GATE`; otherwise 404. `/dev` keeps its `AZTARNA_DEV_UI=1` behaviour and stays 404 in production |
 
-The trusted header is `X-Ops-Email`. nginx clears any inbound copy before setting it
-(`proxy_set_header X-Ops-Email "";` then `proxy_set_header X-Ops-Email $ops_identity;` where
-`$ops_identity` comes from `auth_request_set ... $auth_email`). A header typed by a client is
-therefore discarded, and the app never trusts a header from an untrusted hop.
+Header hygiene: nginx sets both `X-Ops-Gate` and `X-Ops-Email` with explicit `proxy_set_header`
+directives, which replace any value the client sent for those names. Headers without an explicit
+`proxy_set_header` are forwarded as-is, which is why both must be listed.
+
+## Logging and privacy
+
+oauth2-proxy logs in three categories and **all three are enabled by default**
+(`overview.md`): `--request-logging=true`, `--auth-logging=true`, `--standard-logging=true`.
+Authentication logs include the operator's email and the client address. The policy here is:
+
+- Set all three to `false` (plus `--errors-to-info-log=false` left alone) and keep nginx
+  `access_log off` with `error_log ... crit` on every `server` block for this domain.
+- Consequence, stated rather than hidden: a failed login leaves no trace on the host. Diagnosis
+  happens in the console (401/403 with a stable reason code) and, for Workspace accounts, in the
+  Google admin audit log, which the provider already keeps. If we ever need local diagnostics, the
+  alternative is a restricted log format without user or client fields — not "sanitise before
+  pasting".
+- The proxy's stdout goes to `docker logs`, which is a host-local store; the intent is that it
+  contains no emails, addresses or tokens at all.
+- Nothing in the console adds third-party scripts, fonts or analytics.
 
 ## Configuration
 
-Three files on the host, owned by the deploy user, mode `600`, outside the image:
-
 | File | Contents |
 |---|---|
-| `/srv/aztarna/aztarna.env` | unchanged plus `AZTARNA_OPS_EMAILS` (same exact addresses, comma-separated): the backend's own guard, so a loopback request cannot reach `/ops` |
-| `/srv/aztarna/oauth2-proxy.env` | `OAUTH2_PROXY_CLIENT_ID`, `OAUTH2_PROXY_CLIENT_SECRET`, `OAUTH2_PROXY_COOKIE_SECRET` (32 random bytes, base64), `OAUTH2_PROXY_EMAIL_DOMAINS=*`, `OAUTH2_PROXY_AUTHENTICATED_EMAILS_FILE=/etc/aztarna/authenticated-emails.txt`, callback URL and provider flags |
+| `/srv/aztarna/aztarna.env` | `MIN_VERSION_CODE`, `LATEST_VERSION_CODE`, `AZTARNA_OPS_GATE`, `AZTARNA_OPS_EMAILS` |
+| `/srv/aztarna/oauth2-proxy.env` | `OAUTH2_PROXY_CLIENT_ID`, `_CLIENT_SECRET`, `_COOKIE_SECRET`, `_PROVIDER=google`, `_OIDC_ISSUER_URL`, `_REDIRECT_URL`, `_AUTHENTICATED_EMAILS_FILE`, `_SET_XAUTHREQUEST=true`, `_CODE_CHALLENGE_METHOD=S256`, `_INSECURE_OIDC_SKIP_NONCE=false`, `_COOKIE_EXPIRE=12h`, `_COOKIE_REFRESH=1h`, `_COOKIE_SECURE=true`, `_COOKIE_SAMESITE=lax`, `_REVERSE_PROXY=true`, `_REQUEST_LOGGING=false`, `_AUTH_LOGGING=false`, `_STANDARD_LOGGING=false`; **no** `EMAIL_DOMAINS` |
 | `/srv/aztarna/authenticated-emails.txt` | one approved address per line, mode `600`, mounted read-only |
 
-The allowlist lives twice on purpose: the proxy decides who may enter, the backend refuses a
-request whose stamped identity it does not recognise. Both are edited together; a mismatch fails
-closed (403) rather than open.
-
-Secrets are generated on the host (`openssl rand -base64 32`), never committed, never in the image,
-never in CI output and never in an issue or PR. Rotation: create a new client secret in Google Cloud,
-replace the value, restart the proxy container, then delete the old secret. Recovery if login breaks:
-the app and `/health` are unaffected; an operator with SSH can read the proxy container logs on the
-host and restore the previous env file.
+The gate secret lives in exactly two places: the nginx vhost and the app environment. Generate it
+with `openssl rand -hex 32`. Rotation: update both, `nginx -s reload`, recreate the app container.
+Recovery if login breaks: `/health` and `/v1/*` are unaffected; the proxy container logs are on the
+host and the previous env file restores the previous state.
 
 ## Deployment
 
-- oauth2-proxy runs as a second container, image pinned by tag **and** digest
-  (`quay.io/oauth2-proxy/oauth2-proxy:<version>@sha256:<digest>` — pin the digest, a moving tag is not
-  a version), bound to `127.0.0.1:4180`, `--restart unless-stopped`.
-- It is created once at host setup with `docker run`; the deploy workflow still recreates only the
-  application container, so a backend deploy never touches the auth path.
-- No Compose migration for two containers with one rarely-changed service; revisit when a third
-  service appears, which is when `docker run` stops being readable.
-- Logging: `--request-logging=false` (default) and no access log; error logs are scrubbed of
-  authorization codes, cookies and tokens before they reach support tickets. nginx keeps
-  `access_log off` on every `server` block for this domain.
-- Privacy: the provider receives operator login traffic only. No product request touches it, and no
-  third-party analytics or fonts are added to the console.
+- oauth2-proxy as a second container, pinned by tag **and** digest
+  (`quay.io/oauth2-proxy/oauth2-proxy:<version>@sha256:<digest>`), bound to `127.0.0.1:4180`,
+  `--restart unless-stopped`, created once at host setup with `docker run`.
+- The deploy workflow keeps recreating only the app container, so a backend deploy never touches the
+  auth path. No Compose migration for two containers; revisit when a third service appears.
 
 ## Consequences
 
-- Public API, `/health`, the deploy smoke check, Docker liveness and the production `/dev` behaviour
-  are unchanged: the auth boundary covers `/ops*` only.
-- The console has a real identity to show (the approved email) without the product knowing anything
-  about users.
-- Cost: one more container (~20 MB RSS), one more set of secrets, and a weekly-proof Google client
-  configuration.
-- The backend owns a small guard (`X-Ops-Email` present and allowlisted) and nothing else about auth.
+- Public API, `/health`, deploy smoke check, Docker liveness and production `/dev` are unchanged; the
+  boundary covers `/ops*` only.
+- Cost: a second container, two config files to keep in sync, nginx plumbing for the identity header,
+  the gate secret and the session cookie, and one more upgrade stream.
+- The backend gains one small guard and no authentication logic.
 
 ## Test matrix (delivered with #32)
 
 | Case | Expected |
 |---|---|
 | Approved email | `/ops` 200, `/ops/api/status` 200 JSON |
-| Denied email (valid Google account) | 403 from the proxy; no page, no JSON |
-| Unverified identity | refused by the proxy |
+| Valid Google account, not in the file | 403 from the proxy, with `--email-domain` unset (the regression that started this revision) |
+| Unverified identity | refused |
 | Anonymous `/ops` | 302 to `/oauth2/start?rd=/ops` |
 | Anonymous `/ops/api/status` | 401 JSON, never HTML |
-| Invalid or expired session | same as anonymous; the page shows "session expired, sign in again" |
-| Removed operator | blocked on the next login; existing session cut by cookie-secret rotation |
-| Spoofed `X-Ops-Email` to nginx | stripped; identity only from the proxy |
-| Spoofed `X-Ops-Email` to `127.0.0.1:8000` | 403 |
+| Expired or invalid session | 401; page offers sign-in again |
+| Operator removed from the file | 403 on the **next request of the same session** (no restart, no 12 h wait) |
+| Cookie renewal | the `Set-Cookie` from the subrequest reaches the browser and extends the session |
+| Spoofed `X-Ops-Email` to nginx | ignored; only `auth_request` output is used |
+| `X-Ops-Email` with a permitted address but no `X-Ops-Gate` | 403 |
+| `rd` to another host | rejected; `rd` to another local path is accepted (documented) |
 | `/opsX`, `/ops/../v1/…`, trailing-slash variants | no unprotected route to operational data |
-| Bad callback state or `rd` to another host | rejected |
-| Proxy down | `/ops*` 503; `/v1/*` and `/health` still serve |
-| `/health`, `/v1/sky-forecast`, deploy smoke, Docker liveness | unchanged |
+| Proxy down | `/ops*` 503 (JSON for `/ops/api/*`), `/v1/*` and `/health` still serve |

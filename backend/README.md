@@ -29,8 +29,8 @@ plus a dev panel:
 - [`docs/data-pipeline-and-sources.md`](docs/data-pipeline-and-sources.md) — external data sources,
   rate limits, fallback behavior and the canonical `NormalizedSkyEvent` format.
 - [`docs/ops-console-auth.md`](docs/ops-console-auth.md) — access control for the planned private
-  `/ops` console: nginx `auth_request` + oauth2-proxy + Google OIDC, exact email allowlist, session
-  and fail-closed rules (#31, implemented by #32).
+  `/ops` console: nginx `auth_request` + oauth2-proxy (Google OIDC, exact email allowlist), a gate
+  secret between nginx and the app, session/revocation and fail-closed rules (#31, #32).
 
 ## Setup
 
@@ -197,8 +197,8 @@ container binds to `127.0.0.1:8000`, so Docker never opens the port past the fir
 **Private routes:** none exist yet; `/ops` returns 404. The access-control decision for the planned
 operations console is [`docs/ops-console-auth.md`](docs/ops-console-auth.md): it adds a pinned
 oauth2-proxy container on `127.0.0.1:4180` plus `/srv/aztarna/oauth2-proxy.env` and
-`/srv/aztarna/authenticated-emails.txt` (both mode `600`, deploy user), and leaves `/health` and
-`/v1/*` public. Implementation lands with #32.
+`/srv/aztarna/authenticated-emails.txt` (both mode `600`, deploy user), a gate secret shared with
+the app, and leaves `/health` and `/v1/*` public. Implementation lands with #32.
 
 **One-time host setup.** Docker must be installed before the deploy user is created, because the
 `docker` group does not exist until then. The user's name is arbitrary: it only lives in the
