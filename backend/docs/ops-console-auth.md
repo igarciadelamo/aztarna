@@ -75,7 +75,7 @@ Browser (operator)
   ▼
 nginx ── auth_request /oauth2/auth ──► oauth2-proxy 127.0.0.1:4180
   │                                        │ generic OIDC provider → https://accounts.google.com
-  │                                        │ 202 + X-Auth-Request-Email   (--set-xauthrequest)
+  │                                        │ 202 + X-Auth-Request-Email (injectResponseHeaders)
   │  ┌─ 401 + Accept: text/html ──► 302 /oauth2/start?rd=<local path>
   │  ├─ 401 + /ops/api/* ────────► 401 {"error":"UNAUTHENTICATED"}
   │  └─ 5xx from the subrequest ─► 503 (error_page mapping, see Fail-closed)
@@ -86,8 +86,9 @@ nginx ── auth_request /oauth2/auth ──► oauth2-proxy 127.0.0.1:4180
 FastAPI 127.0.0.1:8000 ── /ops* requires X-Ops-Gate; /v1/* and /health need nothing
 ```
 
-`auth_request_set $auth_user $upstream_http_x_auth_request_email;` only works with
-`--set-xauthrequest=true` (default false). The renewed session cookie must be relayed explicitly:
+`auth_request_set $auth_user $upstream_http_x_auth_request_email;` only has a value because the
+alpha config injects that header (`injectResponseHeaders`, see Configuration); the legacy
+`--set-xauthrequest` is not used. The renewed session cookie must be relayed explicitly:
 `auth_request_set $session_cookie $upstream_http_set_cookie;` plus a conditional
 `add_header Set-Cookie $session_cookie;`, otherwise the cookie is never refreshed and the operator
 is logged out at `--cookie-expire` mid-use. `#32` must test that.
@@ -161,7 +162,7 @@ watch follows the old one. A single-file bind mount is worse: the container keep
 regardless. Therefore:
 
 - Mount the **directory** read-only: `-v /srv/aztarna/ops-auth:/etc/aztarna:ro`, with
-  `authenticated-emails.txt` inside it and `--authenticated-emails-file=/etc/aztarna/authenticated-emails.txt`.
+  `authenticated-emails.txt` inside it and `OAUTH2_PROXY_AUTHENTICATED_EMAILS_FILE=/etc/aztarna/authenticated-emails.txt`.
 - Update procedure: edit the file in that directory, then `docker restart aztarna-ops-auth`, which
   re-reads it at startup. Do not rely on fsnotify.
 - The guarantee is **"next request after the restart"**, not "after editing". #32 must test it end
@@ -242,14 +243,16 @@ flag**: `OAUTH2_PROXY_ALPHA_CONFIG` is ignored, which was confirmed by `--config
 | `OAUTH2_PROXY_COOKIE_SECRET` | 32 bytes (`openssl rand -hex 16`); must be 16/24/32 bytes, not base64 |
 | `OAUTH2_PROXY_COOKIE_SECURE` / `_COOKIE_HTTPONLY` / `_COOKIE_SAMESITE` | `true` / `true` / `lax` |
 | `OAUTH2_PROXY_COOKIE_EXPIRE` / `_COOKIE_REFRESH` | `12h` / `1h` |
-| `OAUTH2_PROXY_AUTHENTICATED_EMAILS_FILE` | `/etc/aztarna/ops-auth/authenticated-emails.txt` |
+| `OAUTH2_PROXY_AUTHENTICATED_EMAILS_FILE` | `/etc/aztarna/authenticated-emails.txt` (the directory mount puts the files at the root of `/etc/aztarna`) |
 | `OAUTH2_PROXY_REDIRECT_URL` | `https://aztarna.igarciadelamo.es/oauth2/callback` |
 | `OAUTH2_PROXY_REVERSE_PROXY` | `true` |
 | `OAUTH2_PROXY_REQUEST_LOGGING` / `_AUTH_LOGGING` / `_STANDARD_LOGGING` | `false` |
 | `OAUTH2_PROXY_EMAIL_DOMAINS` | **absent**, never `*` (`validator.go:80-100`) |
 
-**Alpha, via `/srv/aztarna/ops-auth/oauth2-proxy.yaml`.** Provider, PKCE, nonce, offline access,
-response headers and the listener live here; the equivalent legacy variables are silently ignored
+**Alpha, from the host file `/srv/aztarna/ops-auth/oauth2-proxy.yaml`, which is
+`/etc/aztarna/oauth2-proxy.yaml` inside the container** (the directory is the mount point), passed as
+the `--alpha-config` flag. Provider, PKCE, nonce, offline access, response headers and the listener
+live here; the equivalent legacy variables are silently ignored
 once alpha config is in use (`OAUTH2_PROXY_CODE_CHALLENGE_METHOD` was ignored, and
 `OAUTH2_PROXY_HTTP_ADDRESS` left the process with no listener: it exited 0 without serving).
 
@@ -278,11 +281,12 @@ injectResponseHeaders:
           claim: email
 ```
 
-Verified on `quay.io/oauth2-proxy/oauth2-proxy:v7.15.0`: `--config-test` passes, the process stays
-up, and the login redirect contains `access_type=offline`, `prompt=consent`, a `nonce`, and
+Verified on `quay.io/oauth2-proxy/oauth2-proxy:v7.15.0`: `--config-test` passes, **a real start
+serves** (validation alone does not open the allowlist, so a wrong path passes it and fails later),
+and the login redirect contains `access_type=offline`, `prompt=consent`, a `nonce`, and
 `code_challenge` with `code_challenge_method=S256`. The cookie environment variables still take
 effect alongside alpha config (the startup line reports `expiry:12h0m0s … refresh:after 1h0m0s`).
-`#32` repeats this `--config-test` before touching application code.
+`#32` repeats both checks before touching application code.
 
 **Files and permissions.** The image declares `User=65532` (`docker image inspect` on v7.15.0, the
 distroless `static:nonroot` base), so that uid, not root, must be able to read: a root-only
@@ -310,9 +314,22 @@ unaffected; use the sanitised diagnostic above and the previous files.
 
 - oauth2-proxy as a second container, pinned by tag **and** digest
   (`quay.io/oauth2-proxy/oauth2-proxy:<version>@sha256:<digest>`), bound to `127.0.0.1:4180`,
-  `--restart unless-stopped`, created once at host setup with `docker run`, with
-  `/srv/aztarna/ops-auth` mounted read-only at `/etc/aztarna`. The image runs as uid `65532`, so the mounted files are
-  owned `deploy:65532` with `0640` and the directory `0750` (see Configuration).
+  `--restart unless-stopped`, created once at host setup:
+
+  ```sh
+  docker run -d --name aztarna-ops-auth --restart unless-stopped \
+    -p 127.0.0.1:4180:4180 --env-file /srv/aztarna/oauth2-proxy.env \
+    -v /srv/aztarna/ops-auth:/etc/aztarna:ro \
+    quay.io/oauth2-proxy/oauth2-proxy:<version>@sha256:<digest> \
+    --alpha-config=/etc/aztarna/oauth2-proxy.yaml
+  ```
+
+  The alpha flag is on the command line because the environment form is ignored, and the mount is the
+  directory, so the files are `/etc/aztarna/*`, not `/etc/aztarna/ops-auth/*`. The image runs as uid
+  `65532`, so the files are `deploy:65532 0640` inside a `0750` directory (see Configuration).
+- **`--config-test` is not a startup check**: it validates the schema but does not open the allowlist,
+  so a wrong path passes it and fails at real startup. #32 checks both before touching application
+  code.
 - The deploy workflow keeps recreating only the app container, so a backend deploy never touches the
   auth path. No Compose migration for two containers; revisit when a third service appears.
 
@@ -347,5 +364,5 @@ unaffected; use the sanitised diagnostic above and the previous files.
 | Proxy down | `/ops*` 503 (JSON for `/ops/api/*`), `/v1/*` and `/health` still serve |
 | Private responses | `Cache-Control: no-store` on HTML and JSON |
 | Diagnostic run | with auth logging on (timestamp and status only) and standard logging off, neither a successful login, nor a refused one, nor an operator removal leaves an email in `docker logs` |
-| Config validity | the alpha config passes `--config-test` on the pinned image, and the login redirect carries `access_type=offline`, `prompt=consent`, `nonce` and `code_challenge` with `S256` |
+| Config validity | the alpha config passes `--config-test` **and** a real start serves and reads the allowlist; the login redirect carries `access_type=offline`, `prompt=consent`, `nonce` and `code_challenge` with `S256` |
 | Container permissions | uid 65532 reads the alpha config and the allowlist; changing the group makes it fail with `permission denied` |
