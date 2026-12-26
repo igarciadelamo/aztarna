@@ -28,6 +28,9 @@ plus a dev panel:
 
 - [`docs/data-pipeline-and-sources.md`](docs/data-pipeline-and-sources.md) — external data sources,
   rate limits, fallback behavior and the canonical `NormalizedSkyEvent` format.
+- [`docs/ops-console-auth.md`](docs/ops-console-auth.md) — access control for the planned private
+  `/ops` console: nginx `auth_request` + oauth2-proxy (Google OIDC, exact email allowlist), a gate
+  secret between nginx and the app, session/revocation and fail-closed rules (#31, #32).
 
 ## Setup
 
@@ -190,6 +193,28 @@ Android client, so treat it as final.
 
 One container, one volume, one port. nginx terminates TLS and publishes only the proxy; the
 container binds to `127.0.0.1:8000`, so Docker never opens the port past the firewall.
+
+**Private routes:** none exist yet; `/ops` returns 404. The access-control decision for the planned
+operations console is [`docs/ops-console-auth.md`](docs/ops-console-auth.md): it adds a pinned
+oauth2-proxy container on `127.0.0.1:4180` plus `/srv/aztarna/oauth2-proxy.env` and the read-only
+directory `/srv/aztarna/ops-auth/` (`0750 deploy:65532`; files `0640`) holding the allowlist and the
+alpha config, a gate secret shared with the app and stored in a `0600 root:root` nginx include, and
+leaves `/health` and `/v1/*` public. The image runs as uid `65532`, so those files are owned by the
+deploy user with that group in read-only: `0600` files or a root-only directory break startup with
+`permission denied`. Implementation lands with #32.
+
+Two operational rules that follow from it, so nobody has to rediscover them:
+
+- **Revoking an operator:** edit `/srv/aztarna/ops-auth/authenticated-emails.txt`, then
+  `docker restart aztarna-ops-auth`. The next request of an existing session is refused (401). The
+  file is mounted as a *directory* on purpose: a single-file bind mount keeps the old inode when the
+  list is replaced atomically, and the proxy has no reload signal.
+- **Diagnosing a login:** proxy logging is off, and error output is gated by the same switch, so
+  nothing is written at all. A login that keeps an operator out cannot be read from the console, so
+  start the proxy once with `--auth-logging=true` **only**, keeping `--standard-logging=false`, and a
+  reduced `--auth-logging-format` limited to timestamp and status — no `{{.Message}}`, because the
+  auth message itself embeds the session and its email. Reproduce, read `docker logs`, then recreate
+  the container with the normal env file. Do **not** enable standard logging for this.
 
 **One-time host setup.** Docker must be installed before the deploy user is created, because the
 `docker` group does not exist until then. The user's name is arbitrary: it only lives in the
