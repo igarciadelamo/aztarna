@@ -19,7 +19,11 @@ drives the full redirect → callback → session flow through `TestClient`. It 
 - sessions surviving a restart with the same key and not surviving a different key;
 - anonymous HTML → 302, anonymous API → 401 JSON, no sibling route leaking, `/v1/*` untouched;
 - wrong or missing nonce, forged state, unverified email and non-allowlisted email refused;
-- no email or token appearing in the captured logs.
+- no email, `code`, `state` or token appearing in the **server** logs, checked with a real uvicorn
+  (access logs off) during a refused login and a revocation of the existing session; the test
+  client's transport logs are kept out of that evidence.
+- what the spike does not do: it protects each endpoint with an explicit check, not with the
+  `APIRouter` + dependency structure the ADR prescribes; #32 implements and tests that shape.
 
 What it does **not** prove: anything about Google's real responses, consent screens, refresh-token
 issuance or provider-side revocation. The fake provider is deliberately malleable to test failures;

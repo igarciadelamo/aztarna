@@ -202,9 +202,9 @@ Implementation lands with #32.
 
 Two rules that follow from it:
 
-- **Revoking an operator:** remove the address from `AZTARNA_OPS_ALLOWED_EMAILS`; the next request
-  with an existing session is refused. Rotating `AZTARNA_OPS_SESSION_SECRET` logs everyone out at
-  once.
+- **Revoking an operator:** remove the address from `AZTARNA_OPS_ALLOWED_EMAILS` and **recreate the
+  container** (the deploy already does); the next request with an existing session is refused.
+  Rotating `AZTARNA_OPS_SESSION_SECRET` logs everyone out at once.
 - **Session lifetime is fixed at 12 h and not renewed.** Revoking the app's access in Google, or
   signing out of Google, does not end an existing console session before it expires. That is the
   accepted cost of not keeping refresh tokens in the process.

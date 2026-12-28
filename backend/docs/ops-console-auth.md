@@ -61,8 +61,11 @@ Private routes live under a dedicated router so protection is structural, not a 
 | `POST /ops/auth/logout` | 302 to `/ops` | clears the session |
 | `GET /v1/*`, `GET /health`, `/docs`, `/openapi.json` | unchanged | public |
 
-The guard is a dependency mounted on the `/ops` and `/ops/api` routers, so `/opsX`, `/ops/api` and
-trailing-slash variants are 404/401 by construction rather than by a rule that someone must remember.
+The guard is a dependency mounted on the `/ops` and `/ops/api` routers, so sibling paths are covered
+by construction rather than by a rule someone must remember. **The spike does not implement that
+shape**: it calls an explicit check at the top of each endpoint, and its 404s for `/opsX` and
+`/ops/api` only prove that no such route exists. The router/dependency structure is #32's job, with
+its own tests.
 `POST /ops/auth/logout` is the only state-changing route; a forged request can only end the
 operator's own session, which is accepted here and noted instead of adding a CSRF token to a
 single-button page.
@@ -80,13 +83,14 @@ single-button page.
   credential in the process for no benefit.
 - **What that costs, stated plainly:** revoking the console's access in the Google account, or
   signing out of Google, does **not** end an existing console session; it lives until `exp` (≤ 12 h).
-  Ending it sooner is the operator's own logout, or an allowlist change (below), or rotating the
-  session secret (which logs everyone out at once).
+  Ending it sooner is the operator's own logout, an allowlist change (which needs a container
+  recreate, below), or rotating the session secret (which logs everyone out at once).
 - **Logout:** clears the session and returns to `/ops`, which shows the login page.
-- **Revocation:** each request re-checks the allowlist against the session email, so removing an
-  address takes effect on the **next request** with no restart and no waiting for expiry. In the
-  spike the allowlist is a set the test mutates; in the product it is read from configuration, and
-  #32 decides whether a change needs a container recreate (today, changing an env var does).
+- **Revocation:** each request re-checks the allowlist against the session email. The list is read
+  from the environment at startup, so removing an address means editing
+  `/srv/aztarna/aztarna.env` **and recreating the container** (the deploy already recreates it); from
+  then on the next request with the old session is refused. No hot reload is promised: if #32 adds
+  one, it must be tested like any other behaviour, and the spike does not prove it.
 - **Restart:** sessions survive a restart as long as the session secret does; changing the secret
   invalidates all of them.
 
@@ -117,24 +121,27 @@ image and not in the repo:
 
 - The provider sees operator logins; product requests never touch it. No analytics, fonts or scripts
   are added to the console.
-- No logs with emails, tokens, codes or IPs: the app logs route templates and status classes only.
-  The spike asserts that a successful login, a refused one and a revoked session leave no address in
-  the captured logs. FastAPI/uvicorn keep their normal logging, which does not include bodies or
-  query strings.
+- No logs with emails, tokens, codes or IPs: the app logs reason codes and route/status only. The
+  spike drives a real uvicorn with access logs off, performs a refused login and a revocation with an
+  existing session, and asserts that no address, `code`, `state` or token reached the **server** logs
+  (the test client's transport logs are excluded from the evidence).
+- uvicorn's access log **does** print the query string, which is why production keeps
+  `--no-access-log` (already set in `backend/Dockerfile`) and nginx keeps `access_log off`.
 - `Cache-Control: no-store` on the HTML and on the JSON. The session cookie is `HttpOnly`,
   `SameSite=Lax`, `Secure`, host-only.
 - Authorisation emails are compared lowercased; no aliasing or dot rules.
 
 ## Validation results (spike) and its limits
 
-Run: `cd spike/authlib-oidc && uv run pytest -v` → **15 passed** in 0.7 s, offline.
+Run: `cd spike/authlib-oidc && uv run pytest -v` → **15 passed** in 0.8 s, offline.
 
 Covered: login redirect carries `state`, `nonce`, `code_challenge` with `S256` and the identity
 scopes; the callback stores only `sub`/`email`/`exp`/`login_at` and the cookie payload contains no
 token; forged state, wrong nonce, missing nonce, unverified email and non-allowlisted email are
-refused; anonymous HTML redirects while the API returns 401 JSON; `/opsX` and `/ops/api` do not leak;
-fixed expiry, logout, allowlist removal with a live session, restart with the same and a different
-key; `/v1/*` untouched; no identity in logs.
+refused; anonymous HTML redirects while the API returns 401 JSON; fixed expiry; logout; removal from
+the allowlist refusing the **existing** session; restart with the same and with a different key;
+`/v1/*` untouched; and a real uvicorn, with access logs off, running a refused login and a revocation
+with no email, `code`, `state` or token in the server logs.
 
 Two findings worth carrying into #32:
 

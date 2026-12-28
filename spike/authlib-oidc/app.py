@@ -12,6 +12,7 @@ Policy under test:
 * Every request re-checks the allowlist, so removing an operator takes effect on the next request.
 """
 
+import logging
 import os
 import time
 from datetime import UTC, datetime
@@ -20,6 +21,8 @@ from authlib.integrations.starlette_client import OAuth
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.middleware.sessions import SessionMiddleware
+
+log = logging.getLogger("aztarna.ops")
 
 def _now() -> float:
     return time.time()
@@ -42,6 +45,7 @@ def create_app(
         return any(candidate.lower() == email for candidate in allowed)
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.allowed = allowed
     app.add_middleware(
         SessionMiddleware,
         secret_key=session_secret,
@@ -67,9 +71,11 @@ def create_app(
             return None
         if identity.get("exp", 0) <= now():
             request.session.clear()
+            log.info("ops session rejected: EXPIRED")
             return None
         if not is_allowed(identity.get("email", "")):  # revocation applies on the next request
             request.session.clear()
+            log.info("ops session rejected: NOT_ALLOWED")
             return None
         return identity
 
@@ -93,10 +99,13 @@ def create_app(
         claims = token.get("userinfo") or {}
         email = str(claims.get("email", "")).lower()
         if not email:
+            log.info("ops login denied: NO_EMAIL")
             return JSONResponse({"error": "NO_EMAIL"}, status_code=403)
         if claims.get("email_verified") is not True:
+            log.info("ops login denied: UNVERIFIED_EMAIL")
             return JSONResponse({"error": "UNVERIFIED_EMAIL"}, status_code=403)
         if not is_allowed(email):
+            log.info("ops login denied: NOT_ALLOWED")
             return JSONResponse({"error": "NOT_ALLOWED"}, status_code=403)
         request.session.clear()  # drop Authlib's transient state/verifier too
         request.session["identity"] = {

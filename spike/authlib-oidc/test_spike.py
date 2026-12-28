@@ -1,6 +1,7 @@
 """Reproducible checks for the spike. Everything runs offline against the fake IdP."""
 
 import base64
+import contextlib
 import json
 import logging
 import socket
@@ -229,15 +230,109 @@ def test_session_survives_a_restart_with_the_same_key(idp_url):
     assert other_key.get("/ops", follow_redirects=False).status_code == 302  # a different key must not validate it
 
 
-def test_no_identity_in_logs(idp_url, caplog):
-    caplog.set_level(logging.DEBUG)
-    client = TestClient(make_app(idp_url), base_url="https://testserver")
-    do_login(client)
-    client.get("/ops")
-    client.get("/ops/api/status")
-    fake_idp.BEHAVIOUR["email"] = "stranger@example.invalid"
-    client.get("/ops")
-    text = caplog.text
-    assert ALLOWED not in text
-    assert "stranger@example.invalid" not in text
-    assert "spike-access-token" not in text
+class _Capture(logging.Handler):
+    def __init__(self):
+        super().__init__()
+        self.lines: list[str] = []
+
+    def emit(self, record):
+        self.lines.append(record.getMessage())
+
+
+def _run_real_server(app, port: int, *, access_log: bool):
+    """A real uvicorn, not TestClient, so the server's own logging is what gets captured."""
+    import uvicorn
+
+    config = uvicorn.Config(
+        app, host="127.0.0.1", port=port, log_level="info", access_log=access_log, log_config=None
+    )
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    for _ in range(100):
+        try:
+            httpx.get(f"http://127.0.0.1:{port}/v1/ping", timeout=0.5)
+            break
+        except httpx.HTTPError:
+            time.sleep(0.05)
+    else:
+        raise RuntimeError("app did not start")
+    return server, thread
+
+
+def _cookie(response) -> dict:
+    # Over plain HTTP the Secure cookie is not stored by httpx, so carry it by hand.
+    raw = response.headers.get("set-cookie", "")
+    name, _, value = raw.split(";", 1)[0].partition("=")
+    return {name: value}
+
+
+def _login_over_http(base: str, client: httpx.Client) -> httpx.Response:
+    start = client.get(f"{base}/ops/auth/login", follow_redirects=False)
+    assert start.status_code == 302, start.text
+    idp = httpx.get(start.headers["location"], follow_redirects=False)
+    assert idp.status_code == 302, idp.text
+    back = urlparse(idp.headers["location"])
+    return client.get(
+        f"{base}{back.path}?{back.query}",
+        cookies=_cookie(start),
+        follow_redirects=False,
+    )
+
+
+@contextlib.contextmanager
+def _server_logs():
+    capture = _Capture()
+    root = logging.getLogger()
+    previous = root.level
+    root.setLevel(logging.DEBUG)
+    root.addHandler(capture)
+    # The test client is not the server: keep its transport logs out of the evidence. `disbled`
+    # does not inherit, but a level does, so raise the level on the parent loggers.
+    previous_levels = {name: logging.getLogger(name).level for name in ("httpx", "httpcore")}
+    for name in previous_levels:
+        logging.getLogger(name).setLevel(logging.WARNING)
+    try:
+        yield capture
+    finally:
+        root.removeHandler(capture)
+        root.setLevel(previous)
+        for name, level in previous_levels.items():
+            logging.getLogger(name).setLevel(level)
+
+
+def test_production_logging_leaves_no_email_code_or_token(idp_url):
+    """Access logs off, as in Docker: the server may log reason codes, never identity or codes."""
+    app = make_app(idp_url)
+    port = _free_port()
+    base = f"http://127.0.0.1:{port}"
+    with _server_logs() as capture:
+        server, thread = _run_real_server(app, port, access_log=False)
+        try:
+            with httpx.Client() as client:
+                logged_in = _login_over_http(base, client)
+                assert logged_in.status_code == 302
+                session = _cookie(logged_in)
+                assert client.get(f"{base}/ops", cookies=session).status_code == 200
+
+                # A refused login, different identity, its own session.
+                fake_idp.BEHAVIOUR["email"] = "stranger@example.invalid"
+                with httpx.Client() as other:
+                    denied = _login_over_http(base, other)
+                    assert denied.status_code == 403
+                    assert denied.json() == {"error": "NOT_ALLOWED"}
+
+                # Revocation: remove the allowed address and reuse the existing session.
+                fake_idp.BEHAVIOUR["email"] = ALLOWED
+                app.state.allowed.clear()
+                revoked = client.get(f"{base}/ops", cookies=session, follow_redirects=False)
+                assert revoked.status_code == 302
+        finally:
+            server.should_exit = True
+            thread.join(timeout=5)
+
+    log = "\n".join(capture.lines)
+    assert "ops login denied: NOT_ALLOWED" in log  # the refusal ran and logged a reason code
+    assert "ops session rejected: NOT_ALLOWED" in log  # and so did the revocation path
+    for forbidden in (ALLOWED, "stranger@example.invalid", "code-", "state=", "spike-access-token"):
+        assert forbidden not in log, f"{forbidden!r} leaked into server logs"
