@@ -73,6 +73,18 @@ def test_lifespan_stops_refresh_task_on_exception(monkeypatch):
     asyncio.run(run())
 
 
+def test_a_check_reports_to_the_scheduler_it_was_given(monkeypatch):
+    """A task winding down must not record into a heartbeat installed after it started."""
+    installed = main.TleScheduler()
+    monkeypatch.setattr(main, "tle_scheduler", installed)
+    own = main.TleScheduler()
+
+    asyncio.run(main._tle_check("scheduled", own))  # start_refresh is stubbed: nothing due
+
+    assert own.last_completed_at is not None
+    assert installed.last_completed_at is None
+
+
 def test_new_task_is_not_overdue_before_its_first_check(heartbeat):
     scheduler, clock = heartbeat
     clock.advance(main.TLE_CHECK_GRACE_S - 1)
@@ -198,7 +210,7 @@ def test_in_flight_attempt_is_awaited_not_mistaken_for_a_completed_check(
         assert entered.wait(5)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("fresh TLE")  # age is fine now: only the heartbeat can degrade
-        await main._tle_check("scheduled")  # must not claim a completion
+        await main._tle_check("scheduled", scheduler)  # must not claim a completion
 
     asyncio.run(run())
     assert scheduler.last_completed_at is None
@@ -245,7 +257,7 @@ def test_abandoned_download_under_throttle_does_not_renew_the_heartbeat(
         # heartbeat can degrade the status.
         os.utime(path, (now[0] - 25 * 3600,) * 2)
         now[0] += satellites.ABANDON_S + 1  # abandoned, but the throttle still forbids a request
-        await main._tle_check("scheduled")
+        await main._tle_check("scheduled", scheduler)
 
     asyncio.run(run())
     assert len(calls) == 1  # the throttle forbids a second download: the check cannot retry
@@ -284,7 +296,7 @@ def test_three_hung_hours_never_renew_the_heartbeat(monkeypatch, heartbeat, hang
             now[0] += 55 * 60  # five minutes before the check, traffic tries a download
             real_start_refresh(path)
             now[0] += 5 * 60
-            await main._tle_check("scheduled")
+            await main._tle_check("scheduled", scheduler)
 
     asyncio.run(run())
     assert len(calls) == 3  # one attempt per hour, all from traffic; the checks added none
@@ -336,8 +348,10 @@ def test_a_timed_out_check_does_not_poison_the_next_one(monkeypatch, heartbeat, 
     async def run():
         real_start_refresh(path)  # a request starts the hung download
         assert entered.wait(5)
-        await main._tle_check("scheduled")  # gives up waiting
-        await main._tle_check("scheduled")  # same attempt: must still be an unfinished check
+        await main._tle_check("scheduled", scheduler)  # gives up waiting
+        await main._tle_check(
+            "scheduled", scheduler
+        )  # same attempt: must still be an unfinished check
 
     asyncio.run(run())
     assert scheduler.consecutive_failures == 2  # both checks failed, neither crashed
