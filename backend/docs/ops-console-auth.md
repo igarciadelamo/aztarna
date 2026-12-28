@@ -150,6 +150,11 @@ Two findings worth carrying into #32:
 2. Authlib 1.10 marks its httpx integration deprecated in favour of `httpx2`. Pin both and track it
    before the console ships.
 
+**Disposal.** The spike is evidence, not product code: it does not run in CI and must not be copied
+into the app. When #32 lands, its fake provider and its cases move into the backend test suite (where
+they run in CI against the real app) and `spike/` is deleted. The history keeps it as the record
+behind this ADR.
+
 Not proved by the spike: Google's real id_tokens, consent and refresh-token behaviour, Workspace
 policies, revocation timing at the provider, and nginx in front of the app. Those are #32's tests
 against the real client. The fake provider is a test double, not a conformance suite.
