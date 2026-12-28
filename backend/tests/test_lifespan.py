@@ -178,7 +178,7 @@ def test_in_flight_attempt_is_awaited_not_mistaken_for_a_completed_check(monkeyp
 
     def fetch(url, timeout):
         entered.set()
-        blocked.wait(timeout=10)
+        blocked.wait(timeout=120)  # a slow runner must not turn "hung" into "finished"
         return io.BytesIO(TLE.encode())
 
     monkeypatch.setattr(satellites.urllib.request, "urlopen", fetch)
@@ -217,7 +217,7 @@ def test_abandoned_download_under_throttle_does_not_renew_the_heartbeat(monkeypa
     def fetch(url, timeout):
         calls.append(1)
         entered.set()
-        blocked.wait(timeout=10)
+        blocked.wait(timeout=120)  # a slow runner must not turn "hung" into "finished"
         return io.BytesIO(TLE.encode())
 
     monkeypatch.setattr(satellites.urllib.request, "urlopen", fetch)
@@ -227,8 +227,9 @@ def test_abandoned_download_under_throttle_does_not_renew_the_heartbeat(monkeypa
     )  # fail fast; the real wait is not what is under test
 
     async def run():
-        real_start_refresh(path)  # a request starts the download (no file yet, so it is due)
+        attempt = real_start_refresh(path)  # a request starts the download (no file yet)
         assert entered.wait(5)
+        assert attempt.future is not None and not attempt.future.done()  # still hung, not finished
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("old TLE")
         # Stale for REFRESH_S (a download is still due) but well inside /health's 48 h, so only the
@@ -260,7 +261,7 @@ def test_three_hung_hours_never_renew_the_heartbeat(monkeypatch, heartbeat):
 
     def fetch(url, timeout):
         calls.append(1)
-        blocked.wait(timeout=10)  # every download hangs
+        blocked.wait(timeout=120)  # every download hangs; long enough to outlast any runner
         return io.BytesIO(TLE.encode())
 
     monkeypatch.setattr(satellites.urllib.request, "urlopen", fetch)
@@ -318,7 +319,7 @@ def test_a_timed_out_check_does_not_poison_the_next_one(monkeypatch, heartbeat):
 
     def fetch(url, timeout):
         entered.set()
-        blocked.wait(timeout=10)
+        blocked.wait(timeout=120)  # a slow runner must not turn "hung" into "finished"
         return io.BytesIO(TLE.encode())
 
     monkeypatch.setattr(satellites.urllib.request, "urlopen", fetch)
