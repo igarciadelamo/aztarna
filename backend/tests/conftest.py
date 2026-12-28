@@ -54,7 +54,8 @@ def no_network(monkeypatch, tmp_path):
     monkeypatch.setattr(satellites, "_last_attempt_origin", None)
     monkeypatch.setattr(satellites, "_in_flight_since", None)
     monkeypatch.setattr(satellites, "_in_flight_future", None)
-    monkeypatch.setattr(satellites, "_attempt", 0)
+    # Keep the attempt generation monotonic across tests: resetting it lets a thread left over from
+    # a previous test match the new attempt number and clear its in-flight state.
     monkeypatch.setattr(satellites, "_monotonic", time.monotonic)
     operations.reset_process_state()
     main._cached_forecast.cache_clear()

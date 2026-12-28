@@ -22,7 +22,8 @@ def clock(monkeypatch):
     monkeypatch.setattr(satellites, "_last_attempt", 0.0)
     monkeypatch.setattr(satellites, "_in_flight_since", None)
     monkeypatch.setattr(satellites, "_in_flight_future", None)
-    monkeypatch.setattr(satellites, "_attempt", 0)
+    # Do not reset the attempt generation: a thread left over from a previous test must never match
+    # a new attempt number and clear its in-flight state.
     monkeypatch.setattr(satellites, "start_refresh", real_start_refresh)  # conftest stubs it out
     return now
 
