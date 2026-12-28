@@ -1,31 +1,32 @@
-"""Fake OIDC provider for the spike. Not part of the product.
+"""Fake OIDC provider for the backend suite. Not product code.
 
 It speaks just enough of the protocol for Authlib: discovery, JWKS, an authorization endpoint
 that hands out a code, and a token endpoint that checks PKCE and mints a signed id_token.
 
 Behaviour is knob-driven instead of clever, so tests can make it lie: the nonce can be echoed,
-wrong or absent, the email can be unverified or outside the allowlist, and PKCE can be refused.
+wrong or absent, the id_token can be omitted, the email can be unverified or outside the
+allowlist, and PKCE can be refused.
 """
 
 import base64
 import hashlib
 import itertools
-import os
 import time
 
-from joserfc import jwt
-from joserfc.jwk import RSAKey
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
+from joserfc import jwt
+from joserfc.jwk import RSAKey
 
 KEY = RSAKey.generate_key(2048)
-KID = "spike-key"
+KID = "test-key"
 
 # Set by tests before driving a login.
 BEHAVIOUR = {
     "email": "ops@example.invalid",
     "email_verified": True,
     "nonce": "echo",  # echo | wrong | missing
+    "id_token": "normal",  # normal | omit
     "require_pkce": True,
 }
 
@@ -105,7 +106,7 @@ def make_idp(base_url: str) -> FastAPI:
 
         now = int(time.time())
         claims = {
-            "iss": str(request.base_url).rstrip("/"),
+            "iss": base_url,
             "aud": client_id,
             "sub": "operator-1",
             "email": BEHAVIOUR["email"],
@@ -117,17 +118,16 @@ def make_idp(base_url: str) -> FastAPI:
             claims["nonce"] = pending["nonce"]
         elif BEHAVIOUR["nonce"] == "wrong":
             claims["nonce"] = "not-the-nonce"
-        id_token = jwt.encode({"alg": "RS256", "kid": KID}, claims, KEY)
-        return JSONResponse(
-            {
-                "access_token": "spike-access-token",
-                "refresh_token": "spike-refresh-token",
-                "token_type": "Bearer",
-                "expires_in": 3600,
-                "id_token": id_token,
-                "scope": "openid email profile",
-            }
-        )
+        body = {
+            "access_token": "fake-access-token",
+            "refresh_token": "fake-refresh-token",
+            "token_type": "Bearer",
+            "expires_in": 3600,
+            "scope": "openid email profile",
+        }
+        if BEHAVIOUR["id_token"] == "normal":
+            body["id_token"] = jwt.encode({"alg": "RS256", "kid": KID}, claims, KEY)
+        return JSONResponse(body)
 
     @app.get("/userinfo")
     def userinfo():
@@ -140,8 +140,11 @@ def make_idp(base_url: str) -> FastAPI:
     return app
 
 
-def run_idp(port: int) -> None:
+if __name__ == "__main__":  # manual local run, never in production
+    import os
+
     import uvicorn
 
-    base = os.environ.get("SPIKE_IDP_URL", f"http://127.0.0.1:{port}")
-    uvicorn.run(make_idp(base), host="127.0.0.1", port=port, log_level="error")
+    port = int(os.environ.get("FAKE_IDP_PORT", "8099"))
+    base = os.environ.get("FAKE_IDP_URL", f"http://127.0.0.1:{port}")
+    uvicorn.run(make_idp(base), host="127.0.0.1", port=port, log_level="info")

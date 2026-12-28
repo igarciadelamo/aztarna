@@ -1,7 +1,8 @@
 import logging
+import time
 from datetime import UTC, datetime, timedelta
 
-from aztarna import astro, tips, weather
+from aztarna import astro, operations, tips, weather
 from aztarna.evaluation import brightness_code, evaluate, height_code
 from aztarna.models import ForecastResponse, NormalizedSkyEvent, SkyEvent, Tonight
 from aztarna.sources import EventSource
@@ -26,11 +27,17 @@ def build_forecast(
     now = now or datetime.now(UTC)
     events: list[SkyEvent] = []
     for source in sources:
+        name = type(source).__name__
+        started = time.monotonic()
         try:
-            events += source.events(lat, lon, now, now + HORIZON)
-        except Exception:
+            produced = source.events(lat, lon, now, now + HORIZON)
+            events += produced
+            operations.source_monitor.succeeded(name, len(produced), time.monotonic() - started)
+        except Exception as exc:
             # A failing source drops its events, never the whole response. No coordinates in logs.
-            log.exception("event source %s failed", type(source).__name__)
+            operations.source_monitor.failed(name, time.monotonic() - started, type(exc).__name__)
+            operations.events.record("source", f"{name}_FAILED")
+            log.exception("event source %s failed", name)
     events = [e for e in events if e.timing.window_end > now]
     events.sort(key=lambda e: e.timing.window_start)
 

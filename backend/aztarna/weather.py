@@ -9,6 +9,7 @@ import urllib.parse
 import urllib.request
 from datetime import UTC, datetime
 
+from aztarna import operations
 from aztarna.models import Weather
 
 log = logging.getLogger(__name__)
@@ -18,6 +19,7 @@ TTL_S = 3600
 # ponytail: per-process dict, one worker/instance only; Redis if we scale out. Keys are rounded
 # coordinates (~11 km), never stored anywhere else.
 _cache: dict[tuple[float, float], tuple[float, dict[datetime, int]]] = {}
+_cache_lock = threading.Lock()
 
 # Global cap on upstream calls, so one client cycling through coordinates can't exhaust the free
 # tier (5,000/h, 10,000/day) for everyone. 300/h = 7,200/day worst case. No per-IP state needed.
@@ -44,6 +46,41 @@ def budget_left() -> int:
         return MAX_FETCHES_PER_HOUR - _budget["used"]
 
 
+def budget_status() -> dict:
+    """Budget window without touching the upstream: used, remaining and when it resets."""
+    with _budget_lock:
+        now = time.time()
+        if now - _budget["hour_start"] >= 3600:
+            used = 0
+            reset_at = None
+        else:
+            used = _budget["used"]
+            reset_at = datetime.fromtimestamp(_budget["hour_start"] + 3600, UTC)
+    return {
+        "limit": MAX_FETCHES_PER_HOUR,
+        "used": used,
+        "remaining": MAX_FETCHES_PER_HOUR - used,
+        "reset_at": reset_at.isoformat() if reset_at else None,
+    }
+
+
+def cache_status() -> dict:
+    """Aggregate cache shape only: never the rounded coordinates that key it."""
+    now = time.time()
+    with _cache_lock:
+        entries = list(_cache.values())
+    fresh = sum(1 for fetched_at, _ in entries if now - fetched_at < TTL_S)
+    return {"entries": len(entries), "fresh": fresh, "stale": len(entries) - fresh}
+
+
+def status_snapshot() -> dict:
+    return {
+        "budget": budget_status(),
+        "cache": cache_status(),
+        **operations.weather_monitor.snapshot(),
+    }
+
+
 def fetch(lat: float, lon: float) -> dict[datetime, int]:
     query = urllib.parse.urlencode(
         {
@@ -67,17 +104,25 @@ def hourly_cloud_cover(lat: float, lon: float) -> dict[datetime, int]:
     """Fresh cache → it; else fetch; on failure or spent budget → stale cache, else {} (unknown,
     never 'clear')."""
     key = (lat, lon)
-    cached = _cache.get(key)
+    with _cache_lock:
+        cached = _cache.get(key)
     if cached and time.time() - cached[0] < TTL_S:
+        operations.weather_monitor.observed("FRESH_CACHE")
         return cached[1]
     if not _take_budget():
+        operations.weather_monitor.observed("BUDGET_DENIED")
+        operations.events.record("weather", "BUDGET_DENIED")
         log.warning("Open-Meteo hourly budget spent; serving cached/unknown weather")
         return cached[1] if cached else {}
     try:
         data = fetch(lat, lon)
-        _cache[key] = (time.time(), data)
+        with _cache_lock:
+            _cache[key] = (time.time(), data)
+        operations.weather_monitor.observed("FETCHED")
         return data
     except Exception:
+        operations.weather_monitor.observed("STALE_CACHE" if cached else "UNKNOWN")
+        operations.events.record("weather", "FETCH_FAILED")
         log.exception("Open-Meteo fetch failed")
         return cached[1] if cached else {}
 

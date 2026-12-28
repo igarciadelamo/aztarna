@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import time
+from collections.abc import Mapping
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -13,10 +14,11 @@ from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
 
-from aztarna import tips, weather
+from aztarna import operations, tips, weather
 from aztarna.forecast import build_forecast
 from aztarna.models import AppVersionResponse, ForecastResponse, UpdateAction
 from aztarna.operations import TleScheduler
+from aztarna.ops import SESSION_MAX_AGE_S, install_ops
 from aztarna.sources import SOURCES
 from aztarna.sources.satellites import ABANDON_S, RETRY_S, start_refresh, tle_age_hours, tle_path
 
@@ -36,9 +38,9 @@ async def _tle_check(origin: str, scheduler: TleScheduler) -> None:
     throttle still decides whether an attempt may start, so a stalled download is reported as a
     failed check instead of as a clean skip.
     """
-    scheduler.started()
+    scheduler.started(origin)
     try:
-        attempt = start_refresh(tle_path())  # also inside: Thread.start() can raise
+        attempt = start_refresh(tle_path(), origin=origin)  # also inside: Thread.start() can raise
     except Exception as exc:  # a broken start must not kill the background task
         scheduler.failed(exc)
         log.exception("TLE check could not start (origin=%s)", origin)
@@ -81,6 +83,7 @@ async def _refresh_tle_periodically(scheduler: TleScheduler) -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    operations.runtime.mark_started()
     scheduler = tle_scheduler  # one heartbeat per process, captured by the task below
     scheduler.arm()  # Startup grace window: a fresh task is not overdue before its first run.
     await _tle_check("startup", scheduler)  # Warm the TLE file before serving.
@@ -93,15 +96,12 @@ async def lifespan(_: FastAPI):
             await refresh_task
 
 
-app = FastAPI(title="Aztarna", lifespan=lifespan)
-
 ERROR_CODES = {
     "/v1/sky-forecast": "INVALID_COORDINATES",
     "/v1/app-version": "INVALID_VERSION_CODE",
 }
 
 
-@app.exception_handler(RequestValidationError)
 async def bad_request(request: Request, _: RequestValidationError) -> JSONResponse:
     return JSONResponse(
         {"error": ERROR_CODES.get(request.url.path, "INVALID_REQUEST")}, status_code=400
@@ -114,7 +114,6 @@ TLE_STALE_HOURS = 48  # daily refresh failing for 2 days: satellite events will 
 TLE_CHECK_GRACE_S = 90 * 60
 
 
-@app.get("/health")
 def health() -> dict:
     """Always 200 while the process serves requests. `status: degraded` is for the uptime monitor
     (keyword alert): CelesTrak refresh failing, the refresh task dead or overdue, or the weather
@@ -130,7 +129,6 @@ def health() -> dict:
     }
 
 
-@app.get("/v1/app-version")
 def app_version(version_code: Annotated[int, Query(gt=0)]) -> AppVersionResponse:
     min_code = int(os.environ.get("MIN_VERSION_CODE", "1"))
     latest_code = int(os.environ.get("LATEST_VERSION_CODE", "1"))
@@ -162,7 +160,6 @@ def is_fresh(response: ForecastResponse, now: datetime) -> bool:
     )
 
 
-@app.get("/v1/sky-forecast")
 def sky_forecast(
     lat: Annotated[float, Query(ge=-90, le=90)],
     lon: Annotated[float, Query(ge=-180, le=180)],
@@ -178,11 +175,29 @@ def sky_forecast(
 
 
 # Manual testing page, only when AZTARNA_DEV_UI=1 (set by `make run`); never in Docker/production.
-if os.environ.get("AZTARNA_DEV_UI") == "1":
+def dev_console() -> HTMLResponse:
+    # Inject the English tip copy so the concept preview shows real sentences, not codes.
+    tips_json = json.dumps(tips.TEXT).replace("</", "<\\/")
+    html = (Path(__file__).parent / "dev.html").read_text()
+    return HTMLResponse(html.replace('"__TIPS__"', tips_json))
 
-    @app.get("/dev", include_in_schema=False)
-    def dev_console() -> HTMLResponse:
-        # Inject the English tip copy so the concept preview shows real sentences, not codes.
-        tips_json = json.dumps(tips.TEXT).replace("</", "<\\/")
-        html = (Path(__file__).parent / "dev.html").read_text()
-        return HTMLResponse(html.replace('"__TIPS__"', tips_json))
+
+def build_app(
+    environ: Mapping[str, str] | None = None,
+    *,
+    ops_now=time.time,
+    ops_session_max_age: int = SESSION_MAX_AGE_S,
+) -> FastAPI:
+    env = os.environ if environ is None else environ
+    app = FastAPI(title="Aztarna", lifespan=lifespan)
+    app.add_exception_handler(RequestValidationError, bad_request)
+    app.add_api_route("/health", health, methods=["GET"])
+    app.add_api_route("/v1/app-version", app_version, methods=["GET"])
+    app.add_api_route("/v1/sky-forecast", sky_forecast, methods=["GET"])
+    if env.get("AZTARNA_DEV_UI") == "1":
+        app.add_api_route("/dev", dev_console, methods=["GET"], include_in_schema=False)
+    install_ops(app, env, now=ops_now, session_max_age=ops_session_max_age)
+    return app
+
+
+app = build_app()

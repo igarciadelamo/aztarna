@@ -4,9 +4,10 @@
   fixes the contract [#32](https://github.com/igarciadelamo/aztarna/issues/32) implements.
 - **Date:** 2026-12-28
 - **Validated with:** Authlib 1.10.0, Starlette 1.11.2 (its `SessionMiddleware`), FastAPI 0.168.5,
-  itsdangerous 2.2.0, httpx 0.29.0, joserfc 1.8.0. The spike in
-  [`spike/authlib-oidc/`](../../spike/authlib-oidc/README.md) runs the flow end to end against a fake
-  OIDC provider: `15 passed`. What that does and does not prove is in "Validation results" below.
+  itsdangerous 2.2.0, httpx 0.29.0, joserfc 1.8.0. A temporary spike ran the flow end to end
+  against a fake OIDC provider (`15 passed` at the time). Its cases now live in
+  `backend/tests/test_ops.py`; what the fake provider does and does not prove is in "Validation
+  results" below.
 
 ## Context
 
@@ -133,7 +134,8 @@ image and not in the repo:
 
 ## Validation results (spike) and its limits
 
-Run: `cd spike/authlib-oidc && uv run pytest -v` → **15 passed** in 0.8 s, offline.
+Run at the time: `cd spike/authlib-oidc && uv run pytest -v` → **15 passed** in 0.8 s, offline.
+The same cases now run in `backend/tests/test_ops.py`.
 
 Covered: login redirect carries `state`, `nonce`, `code_challenge` with `S256` and the identity
 scopes; the callback stores only `sub`/`email`/`exp`/`login_at` and the cookie payload contains no
@@ -150,10 +152,10 @@ Two findings worth carrying into #32:
 2. Authlib 1.10 marks its httpx integration deprecated in favour of `httpx2`. Pin both and track it
    before the console ships.
 
-**Disposal.** The spike is evidence, not product code: it does not run in CI and must not be copied
-into the app. When #32 lands, its fake provider and its cases move into the backend test suite (where
-they run in CI against the real app) and `spike/` is deleted. The history keeps it as the record
-behind this ADR.
+**Disposal.** The spike was evidence, not product code: it never ran in CI and was not copied into
+the app. When #32 landed, its fake provider and cases moved into the backend test suite (where they
+run in CI against the real app) and `spike/` was deleted. The history keeps it as the record behind
+this ADR.
 
 Not proved by the spike: Google's real id_tokens, consent and refresh-token behaviour, Workspace
 policies, revocation timing at the provider, and nginx in front of the app. Those are #32's tests
