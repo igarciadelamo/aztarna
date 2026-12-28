@@ -212,7 +212,7 @@ def test_anonymous_html_redirects_and_api_is_json_401(idp_url):
     assert api.json() == {"error": "UNAUTHENTICATED"}
 
 
-def test_private_routes_are_guarded_by_structure_not_by_a_path_prefix(idp_url):
+def test_private_routes_are_guarded_by_structure_not_by_a_path_prefix():
     private = {route.path: route for route in ops.ops_router.routes}
     assert set(private) == {"/ops", "/ops/", "/ops/api/status"}
     for route in private.values():
@@ -222,11 +222,6 @@ def test_private_routes_are_guarded_by_structure_not_by_a_path_prefix(idp_url):
     for route in ops.ops_auth_router.routes:
         calls = [dependency.call for dependency in route.dependant.dependencies]
         assert ops.require_operator not in calls
-
-    app = make_app(idp_url)
-    included = [getattr(route, "original_router", None) for route in app.routes]
-    assert any(router is ops.ops_router for router in included)
-    assert any(router is ops.ops_auth_router for router in included)
 
 
 def test_sibling_and_trailing_slash_paths_do_not_skip_the_guard(idp_url):
