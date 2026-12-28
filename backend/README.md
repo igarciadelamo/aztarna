@@ -28,6 +28,9 @@ plus a dev panel:
 
 - [`docs/data-pipeline-and-sources.md`](docs/data-pipeline-and-sources.md) — external data sources,
   rate limits, fallback behavior and the canonical `NormalizedSkyEvent` format.
+- [`docs/ops-console-auth.md`](docs/ops-console-auth.md) — access control for the planned private
+  `/ops` console: nginx `auth_request` + oauth2-proxy (Google OIDC, exact email allowlist), a gate
+  secret between nginx and the app, session/revocation and fail-closed rules (#31, #32).
 
 ## Setup
 
@@ -190,6 +193,21 @@ Android client, so treat it as final.
 
 One container, one volume, one port. nginx terminates TLS and publishes only the proxy; the
 container binds to `127.0.0.1:8000`, so Docker never opens the port past the firewall.
+
+**Private routes:** none exist yet; `/ops` returns 404. Access control is decided in
+[`docs/ops-console-auth.md`](docs/ops-console-auth.md): the console is authenticated **inside**
+FastAPI with Authlib (OIDC) and a signed session cookie, with an exact email allowlist. No second
+container and no nginx auth plumbing are added; `/health` and `/v1/*` stay public exactly as today.
+Implementation lands with #32.
+
+Two rules that follow from it:
+
+- **Revoking an operator:** remove the address from `AZTARNA_OPS_ALLOWED_EMAILS` and **recreate the
+  container** (the deploy already does); the next request with an existing session is refused.
+  Rotating `AZTARNA_OPS_SESSION_SECRET` logs everyone out at once.
+- **Session lifetime is fixed at 12 h and not renewed.** Revoking the app's access in Google, or
+  signing out of Google, does not end an existing console session before it expires. That is the
+  accepted cost of not keeping refresh tokens in the process.
 
 **One-time host setup.** Docker must be installed before the deploy user is created, because the
 `docker` group does not exist until then. The user's name is arbitrary: it only lives in the
