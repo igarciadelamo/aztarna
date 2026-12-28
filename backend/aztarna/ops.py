@@ -187,12 +187,16 @@ async def login(request: Request):
     runtime: OpsRuntime = request.app.state.ops
     identity, _ = runtime.current_identity(request)
     if identity is not None:
-        return RedirectResponse(_safe_redirect(request.query_params.get("rd")), status_code=302)
+        return RedirectResponse(
+            _safe_redirect(request.query_params.get("rd")), status_code=302, headers=NO_STORE
+        )
 
     request.session["rd"] = _safe_redirect(request.query_params.get("rd"))
     redirect_uri = f"{runtime.settings.public_url}/ops/auth/callback"
     try:
-        return await runtime.oauth.idp.authorize_redirect(request, redirect_uri)
+        response = await runtime.oauth.idp.authorize_redirect(request, redirect_uri)
+        response.headers.update(NO_STORE)
+        return response
     except Exception as exc:  # noqa: BLE001 - Authlib/network failures all mean "try later"
         request.session.clear()
         operations.events.record("auth", "LOGIN_UNAVAILABLE")
@@ -232,14 +236,14 @@ async def callback(request: Request):
         }
     )
     operations.events.record("auth", "LOGIN_OK")
-    return RedirectResponse(rd, status_code=302)
+    return RedirectResponse(rd, status_code=302, headers=NO_STORE)
 
 
 @ops_auth_router.post("/logout")
 def logout(request: Request):
     request.session.clear()
     operations.events.record("auth", "LOGOUT")
-    return RedirectResponse("/ops", status_code=302)
+    return RedirectResponse("/ops", status_code=302, headers=NO_STORE)
 
 
 def install_ops(
