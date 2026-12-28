@@ -16,6 +16,14 @@ from aztarna.sources.satellites import start_refresh as real_start_refresh
 TLE = "ISS (ZARYA)\n25544 updated orbital data\n"
 
 
+@pytest.fixture
+def hang():
+    """Release the simulated download when the test ends, pass or fail."""
+    event = threading.Event()
+    yield event
+    event.set()
+
+
 def wait_until(predicate, timeout: float = 5.0) -> None:
     """Checks run in worker threads, so tests wait on observable state instead of sleeping blindly."""
     deadline = time.monotonic() + timeout
@@ -96,10 +104,9 @@ def test_dead_task_degrades_health_with_a_fresh_tle(heartbeat):
     assert main.health()["status"] == "ok"
 
 
-def test_blocked_refresh_degrades_health_over_http(monkeypatch, heartbeat):
+def test_blocked_refresh_degrades_health_over_http(monkeypatch, heartbeat, hang):
     """A hung check must surface through /health, and clearing the hang must clear the alert."""
     scheduler, clock = heartbeat
-    unblock = threading.Event()
     calls = []
 
     def start(path):
@@ -112,7 +119,7 @@ def test_blocked_refresh_degrades_health_over_http(monkeypatch, heartbeat):
             return satellites.RefreshAttempt(future=future)
 
         def run():  # a download that hangs in its daemon thread
-            unblock.wait(timeout=10)
+            hang.wait()
             if not future.done():
                 future.set_result(None)
 
@@ -130,7 +137,7 @@ def test_blocked_refresh_degrades_health_over_http(monkeypatch, heartbeat):
         clock.advance(main.TLE_CHECK_GRACE_S + 1)
         assert client.get("/health").json()["status"] == "degraded"
 
-        unblock.set()
+        hang.set()
         wait_until(lambda: not scheduler.is_overdue(main.TLE_CHECK_GRACE_S))
         assert client.get("/health").json()["status"] == "ok"
 
@@ -169,16 +176,17 @@ def test_persistent_exceptions_degrades_health_without_killing_the_task(monkeypa
         assert client.get("/health").json()["status"] == "ok"
 
 
-def test_in_flight_attempt_is_awaited_not_mistaken_for_a_completed_check(monkeypatch, heartbeat):
+def test_in_flight_attempt_is_awaited_not_mistaken_for_a_completed_check(
+    monkeypatch, heartbeat, hang
+):
     """Traffic must not renew the heartbeat by keeping a hung download in flight."""
     scheduler, clock = heartbeat
     path = satellites.tle_path()
     entered = threading.Event()
-    blocked = threading.Event()
 
     def fetch(url, timeout):
         entered.set()
-        blocked.wait(timeout=10)
+        hang.wait()  # held until the test ends
         return io.BytesIO(TLE.encode())
 
     monkeypatch.setattr(satellites.urllib.request, "urlopen", fetch)
@@ -199,10 +207,12 @@ def test_in_flight_attempt_is_awaited_not_mistaken_for_a_completed_check(monkeyp
     clock.advance(main.TLE_CHECK_GRACE_S + 1)
     assert main.health()["status"] == "degraded"
 
-    blocked.set()  # let the abandoned thread finish before the test ends
+    hang.set()  # let the abandoned thread finish before the test ends
 
 
-def test_abandoned_download_under_throttle_does_not_renew_the_heartbeat(monkeypatch, heartbeat):
+def test_abandoned_download_under_throttle_does_not_renew_the_heartbeat(
+    monkeypatch, heartbeat, hang
+):
     """The window the first fix missed: past ABANDON_S but inside RETRY_S, the check retried nothing
     and still renewed the heartbeat, so three hung downloads kept /health green for hours."""
     scheduler, clock = heartbeat
@@ -211,13 +221,12 @@ def test_abandoned_download_under_throttle_does_not_renew_the_heartbeat(monkeypa
     monkeypatch.setattr(satellites, "time", SimpleNamespace(time=lambda: now[0]))
     monkeypatch.setattr(satellites, "_monotonic", lambda: now[0])
     entered = threading.Event()
-    blocked = threading.Event()
     calls = []
 
     def fetch(url, timeout):
         calls.append(1)
         entered.set()
-        blocked.wait(timeout=10)
+        hang.wait()  # held until the test ends
         return io.BytesIO(TLE.encode())
 
     monkeypatch.setattr(satellites.urllib.request, "urlopen", fetch)
@@ -227,8 +236,9 @@ def test_abandoned_download_under_throttle_does_not_renew_the_heartbeat(monkeypa
     )  # fail fast; the real wait is not what is under test
 
     async def run():
-        real_start_refresh(path)  # a request starts the download (no file yet, so it is due)
+        attempt = real_start_refresh(path)  # a request starts the download (no file yet)
         assert entered.wait(5)
+        assert attempt.future is not None and not attempt.future.done()  # still hung, not finished
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("old TLE")
         # Stale for REFRESH_S (a download is still due) but well inside /health's 48 h, so only the
@@ -245,22 +255,21 @@ def test_abandoned_download_under_throttle_does_not_renew_the_heartbeat(monkeypa
     clock.advance(main.TLE_CHECK_GRACE_S + 1)
     assert main.health()["status"] == "degraded"
 
-    blocked.set()  # release both abandoned threads before the test ends
+    hang.set()  # release both abandoned threads before the test ends
 
 
-def test_three_hung_hours_never_renew_the_heartbeat(monkeypatch, heartbeat):
+def test_three_hung_hours_never_renew_the_heartbeat(monkeypatch, heartbeat, hang):
     """The reported repro: a download hangs before every hourly check, for three hours."""
     scheduler, clock = heartbeat
     path = satellites.tle_path()
     now = [2_000_000_000.0]
     monkeypatch.setattr(satellites, "time", SimpleNamespace(time=lambda: now[0]))
     monkeypatch.setattr(satellites, "_monotonic", lambda: now[0])
-    blocked = threading.Event()
     calls = []
 
     def fetch(url, timeout):
         calls.append(1)
-        blocked.wait(timeout=10)  # every download hangs
+        hang.wait()  # every download stays hung until the test ends
         return io.BytesIO(TLE.encode())
 
     monkeypatch.setattr(satellites.urllib.request, "urlopen", fetch)
@@ -284,7 +293,7 @@ def test_three_hung_hours_never_renew_the_heartbeat(monkeypatch, heartbeat):
     clock.advance(main.TLE_CHECK_GRACE_S + 1)
     assert main.health()["status"] == "degraded"
 
-    blocked.set()  # release the abandoned threads before the test ends
+    hang.set()  # release the abandoned threads before the test ends
 
 
 def test_start_refresh_errors_do_not_kill_the_task(monkeypatch, heartbeat):
@@ -309,16 +318,15 @@ def test_start_refresh_errors_do_not_kill_the_task(monkeypatch, heartbeat):
         assert client.get("/health").json()["status"] == "ok"
 
 
-def test_a_timed_out_check_does_not_poison_the_next_one(monkeypatch, heartbeat):
+def test_a_timed_out_check_does_not_poison_the_next_one(monkeypatch, heartbeat, hang):
     """A check that stops waiting must not cancel the attempt it shares with the next check."""
     scheduler, _ = heartbeat
     path = satellites.tle_path()
     entered = threading.Event()
-    blocked = threading.Event()
 
     def fetch(url, timeout):
         entered.set()
-        blocked.wait(timeout=10)
+        hang.wait()  # held until the test ends
         return io.BytesIO(TLE.encode())
 
     monkeypatch.setattr(satellites.urllib.request, "urlopen", fetch)
@@ -334,17 +342,16 @@ def test_a_timed_out_check_does_not_poison_the_next_one(monkeypatch, heartbeat):
     asyncio.run(run())
     assert scheduler.consecutive_failures == 2  # both checks failed, neither crashed
 
-    blocked.set()  # let the abandoned thread finish before the test ends
+    hang.set()  # let the abandoned thread finish before the test ends
 
 
-def test_shutdown_does_not_wait_for_a_hung_download(monkeypatch):
+def test_shutdown_does_not_wait_for_a_hung_download(monkeypatch, hang):
     """A thread cannot be cancelled, so shutdown must stop waiting instead of joining it."""
     entered = threading.Event()
-    unblock = threading.Event()
 
     def fetch(url, timeout):
         entered.set()
-        unblock.wait(timeout=10)  # a fetch that has not answered yet
+        hang.wait()  # a fetch that has not answered yet
         return io.BytesIO(TLE.encode())
 
     monkeypatch.setattr(satellites.urllib.request, "urlopen", fetch)
@@ -356,5 +363,5 @@ def test_shutdown_does_not_wait_for_a_hung_download(monkeypatch):
         assert client.get("/health").status_code == 200
     assert time.monotonic() - started < 5  # joining the thread would wait for the 10 s fetch
 
-    unblock.set()
+    hang.set()
     wait_until(lambda: satellites.tle_path().exists())  # let the abandoned thread finish cleanly
