@@ -9,7 +9,7 @@ import threading
 import time
 import urllib.request
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -46,6 +46,7 @@ _last_attempt = 0.0
 _attempt = 0  # generation: an abandoned thread must never publish over a newer attempt
 _in_flight_since: float | None = None  # monotonic start of the attempt that owns the slot
 _in_flight_future: concurrent.futures.Future | None = None  # that attempt's result
+_last_attempt_origin: str | None = None  # startup | scheduled | request
 _monotonic = time.monotonic  # apart from `time` so tests can fake the throttle clock
 
 
@@ -62,7 +63,7 @@ class RefreshAttempt:
     stalled: bool = False
 
 
-def start_refresh(path: Path) -> RefreshAttempt:
+def start_refresh(path: Path, origin: str = "request") -> RefreshAttempt:
     """Start a CelesTrak download in a daemon thread when one is due. Never blocks, never joins.
 
     Never launches a second download while the retry throttle is active, whatever the caller: the
@@ -71,7 +72,7 @@ def start_refresh(path: Path) -> RefreshAttempt:
     asyncio cannot cancel a thread, so the only honest answer to a stuck fetch is to stop waiting
     (issue #36).
     """
-    global _last_attempt, _attempt, _in_flight_since, _in_flight_future
+    global _last_attempt, _last_attempt_origin, _attempt, _in_flight_since, _in_flight_future
     with _lock:  # state only: no network I/O under this lock, so readers are never queued behind it
         outstanding = _in_flight_future is not None and not _in_flight_future.done()
         if outstanding and _monotonic() - _in_flight_since < ABANDON_S:
@@ -84,6 +85,7 @@ def start_refresh(path: Path) -> RefreshAttempt:
             # the check must record a failure instead of renewing the heartbeat as if it had run.
             return RefreshAttempt(stalled=outstanding)
         _last_attempt = time.time()
+        _last_attempt_origin = origin
         _attempt += 1
         attempt = _attempt
         _in_flight_since = _monotonic()
@@ -113,7 +115,7 @@ def start_refresh(path: Path) -> RefreshAttempt:
 
 def refresh_tle(path: Path) -> None:
     """Request path: start a background refresh when due; the previous file keeps serving."""
-    start_refresh(path)
+    start_refresh(path, origin="request")
 
 
 def _download(path: Path, attempt: int) -> None:
@@ -150,6 +152,40 @@ def tle_age_hours() -> float | None:
     """Hours since the last successful CelesTrak download; None if we never got one."""
     path = tle_path()
     return round((time.time() - path.stat().st_mtime) / 3600, 1) if path.exists() else None
+
+
+def last_attempt_origin() -> str | None:
+    return _last_attempt_origin
+
+
+def tle_epochs(now: datetime | None = None) -> list[dict]:
+    """Tracked satellites and their TLE epoch, read from the file. Never triggers a download."""
+    path = tle_path()
+    if not path.exists():
+        return []
+    now = now or datetime.now(UTC)
+    try:
+        sats = parse_tle_file(io.BytesIO(path.read_bytes()), ts)
+    except Exception:  # noqa: BLE001 - a corrupt file is reported as "no satellites", not a 500
+        log.warning("TLE file could not be parsed for the ops snapshot")
+        return []
+    result = []
+    for sat in sats:
+        if sat.model.satnum not in TRACKED:
+            continue
+        epoch = sat.epoch.utc_datetime()
+        age = now - epoch
+        result.append(
+            {
+                "norad_id": int(sat.model.satnum),
+                "name": sat.name.strip(),
+                "epoch": epoch.isoformat(),
+                "age_days": round(age.total_seconds() / 86400, 1),
+                "stale": age > MAX_TLE_AGE,
+            }
+        )
+    result.sort(key=lambda item: item["norad_id"])
+    return result
 
 
 def read_tle() -> str:

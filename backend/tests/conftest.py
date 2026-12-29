@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from aztarna import main, weather
+from aztarna import main, operations, weather
 from aztarna.sources import satellites
 
 
@@ -44,15 +44,18 @@ def no_network(monkeypatch, tmp_path):
     monkeypatch.setattr(weather, "_cache", {})
     monkeypatch.setattr(weather, "_budget", {"hour_start": 0.0, "used": 0})
     monkeypatch.setattr(
-        satellites, "start_refresh", lambda path: satellites.RefreshAttempt()
+        satellites, "start_refresh", lambda path, origin="request": satellites.RefreshAttempt()
     )  # never download in tests
     monkeypatch.setattr(
-        main, "start_refresh", lambda path: satellites.RefreshAttempt()
+        main, "start_refresh", lambda path, origin="request": satellites.RefreshAttempt()
     )  # no lifespan download in tests
     # The download throttle is process-local: never let one test's clock leak into the next.
     monkeypatch.setattr(satellites, "_last_attempt", 0.0)
+    monkeypatch.setattr(satellites, "_last_attempt_origin", None)
     monkeypatch.setattr(satellites, "_in_flight_since", None)
     monkeypatch.setattr(satellites, "_in_flight_future", None)
-    monkeypatch.setattr(satellites, "_attempt", 0)
+    # Keep the attempt generation monotonic across tests: resetting it lets a thread left over from
+    # a previous test match the new attempt number and clear its in-flight state.
     monkeypatch.setattr(satellites, "_monotonic", time.monotonic)
+    operations.reset_process_state()
     main._cached_forecast.cache_clear()

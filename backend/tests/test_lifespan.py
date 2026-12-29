@@ -43,7 +43,7 @@ def finished() -> concurrent.futures.Future:
 def test_lifespan_refreshes_tle_without_forecast_requests(monkeypatch):
     calls = []
 
-    def start(path):
+    def start(path, origin="request"):
         calls.append(path)
         if len(calls) >= 2:  # the startup attempt fails, like a broken upstream
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -61,7 +61,9 @@ def test_lifespan_refreshes_tle_without_forecast_requests(monkeypatch):
 
 def test_lifespan_stops_refresh_task_on_exception(monkeypatch):
     async def run():
-        monkeypatch.setattr(main, "start_refresh", lambda path: satellites.RefreshAttempt())
+        monkeypatch.setattr(
+            main, "start_refresh", lambda path, origin="request": satellites.RefreshAttempt()
+        )
         before = asyncio.all_tasks()
         with pytest.raises(RuntimeError, match="serving failed"):
             async with main.lifespan(main.app):
@@ -121,7 +123,7 @@ def test_blocked_refresh_degrades_health_over_http(monkeypatch, heartbeat, hang)
     scheduler, clock = heartbeat
     calls = []
 
-    def start(path):
+    def start(path, origin="request"):
         future: concurrent.futures.Future = concurrent.futures.Future()
         calls.append(1)
         if len(calls) == 1:  # startup warm-up succeeds, so only the heartbeat can degrade
@@ -163,7 +165,7 @@ def test_persistent_exceptions_degrades_health_without_killing_the_task(monkeypa
     failing.set()
     calls = []
 
-    def start(path):
+    def start(path, origin="request"):
         calls.append(1)
         future: concurrent.futures.Future = concurrent.futures.Future()
         if failing.is_set():
@@ -313,7 +315,7 @@ def test_start_refresh_errors_do_not_kill_the_task(monkeypatch, heartbeat):
     scheduler, _ = heartbeat
     observed = []
 
-    def start(path):
+    def start(path, origin="request"):
         observed.append(scheduler.consecutive_failures)
         if len(observed) == 1:  # the startup check, e.g. "can't start new thread"
             raise RuntimeError("can't start new thread")
