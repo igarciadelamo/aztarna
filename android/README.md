@@ -7,6 +7,38 @@ One Gradle module (`:app`); the package layout is in [`../PRODUCT.md` §4](../PR
 DataStore, WorkManager, Ktor and kotlinx.serialization are wired up; Home is a placeholder until the
 forecast repository lands.
 
+## API client
+
+`core/network/` calls the two product endpoints (`PRODUCT.md` §5) and returns `ApiResult<T>`, never
+throwing:
+
+```kotlin
+sealed interface ApiResult<out T> {
+    data class Success<T>(val value: T) : ApiResult<T>
+    data class Failure(val error: ApiError) : ApiResult<Nothing>
+}
+```
+
+`ApiError` is named after what the caller does about it — `Offline` means "keep showing the cached
+forecast", `InvalidCoordinates` means "a bug on our side", `UnexpectedStatus` carries the code.
+Anything the client cannot read becomes `Unreadable` instead of crashing the app.
+
+Two rules live in that layer, not in the callers:
+
+- **Coordinates are rounded to one decimal place inside the client** (`roundedToTenths`), so the
+  privacy rule in `PRODUCT.md` §7 holds for every caller and cannot be forgotten.
+- **Codes stay `String`, timestamps stay `String`.** A new category, tip or `reason_code` must not
+  break an older app, and formatting UTC in the device time zone is the presentation layer's job.
+
+The base URL comes from `BuildConfig.API_BASE_URL`. Point a debug build at a local backend with:
+
+```
+./gradlew assembleDebug -PaztarnaApiBaseUrl=http://10.0.2.2:8000
+```
+
+Tests parse `app/src/test/resources/fixtures/`, which holds real responses captured from production;
+one case injects unknown fields and an unknown category to keep the tolerant-parsing promise honest.
+
 ## Building
 
 ```
