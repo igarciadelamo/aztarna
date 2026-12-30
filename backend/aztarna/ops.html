@@ -1,0 +1,693 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Aztarna operations</title>
+  <style>
+    :root {
+      --bg: #0b1220;
+      --panel: #111a2b;
+      --panel-2: #162238;
+      --border: #25344f;
+      --text: #e6edf7;
+      --muted: #93a4bd;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --error: #ef4444;
+      --neutral: #64748b;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    html { background: var(--bg); }
+    body {
+      margin: 0;
+      color: var(--text);
+      background:
+        radial-gradient(1100px 500px at 85% -10%, rgba(56, 189, 248, 0.10), transparent 60%),
+        var(--bg);
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial,
+        sans-serif;
+      line-height: 1.45;
+      font-variant-numeric: tabular-nums;
+    }
+    .page { max-width: 1180px; margin: 0 auto; padding: 28px 20px 40px; }
+    .hero, .panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+      margin-bottom: 18px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
+    }
+    .hero { background: linear-gradient(160deg, var(--panel-2), var(--panel) 55%); }
+    .hero-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+    .eyebrow {
+      margin: 0 0 4px;
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+    h1 { margin: 0; font-size: clamp(26px, 4vw, 38px); letter-spacing: -0.02em; }
+    h2 { margin: 0; font-size: 18px; letter-spacing: -0.01em; }
+    h3 { margin: 0; font-size: 15px; }
+    .hero-status { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 16px; }
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 12px;
+      margin: 18px 0 0;
+    }
+    .metrics > div {
+      background: rgba(255, 255, 255, 0.025);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+    dt { color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+    dd { margin: 4px 0 0; font-weight: 600; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      border: 1px solid transparent;
+      border-radius: 999px;
+      padding: 3px 10px;
+      font-size: 12px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .pill-ok { color: #bbf7d0; background: rgba(34, 197, 94, 0.14); border-color: rgba(34, 197, 94, 0.35); }
+    .pill-warn { color: #fde68a; background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.35); }
+    .pill-error { color: #fecaca; background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.35); }
+    .pill-neutral { color: #cbd5e1; background: rgba(100, 116, 139, 0.18); border-color: rgba(100, 116, 139, 0.35); }
+    .pill-muted { color: var(--muted); background: rgba(100, 116, 139, 0.10); border-color: rgba(100, 116, 139, 0.25); }
+    .muted { color: var(--muted); }
+    .small { margin: 8px 0 0; color: var(--muted); font-size: 12px; }
+    .note { margin: 10px 0 0; color: var(--muted); font-size: 12px; }
+    .empty { margin: 0; color: var(--muted); font-style: italic; }
+    .mono { font-family: var(--mono); }
+    .hidden { display: none !important; }
+    .banner {
+      margin-top: 14px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      font-size: 13px;
+    }
+    .banner-error { color: #fecaca; background: rgba(239, 68, 68, 0.12); border-color: rgba(239, 68, 68, 0.45); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px; }
+    .grid .panel { margin-bottom: 18px; }
+    .panel-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; margin-bottom: 14px; }
+    .panel-head p { margin: 0; font-size: 12px; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+    .card { background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+    .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+    .card-title { overflow-wrap: anywhere; }
+    .kv { display: grid; gap: 6px; margin: 0; }
+    .kv-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: baseline; }
+    .kv-row dt { text-transform: none; letter-spacing: 0; font-weight: 500; }
+    .kv-row dd { margin: 0; text-align: right; font-weight: 500; overflow-wrap: anywhere; }
+    .progress { height: 10px; border-radius: 999px; background: rgba(100, 116, 139, 0.22); overflow: hidden; }
+    .progress > span { display: block; height: 100%; width: 0; background: var(--ok); border-radius: inherit; transition: width 0.25s ease; }
+    .progress > span.progress-warn { background: var(--warn); }
+    .progress > span.progress-error { background: var(--error); }
+    .budget { margin-bottom: 12px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+    .chip { border: 1px solid var(--border); border-radius: 8px; padding: 3px 8px; color: var(--muted); font-size: 12px; }
+    .table-wrap { margin-top: 14px; overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th { color: var(--muted); font-size: 11px; letter-spacing: 0.07em; text-align: left; text-transform: uppercase; padding: 0 10px 8px 0; white-space: nowrap; }
+    td { border-top: 1px solid var(--border); padding: 8px 10px 8px 0; vertical-align: top; }
+    td:last-child, th:last-child { padding-right: 0; }
+    .events { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+    .event-row { display: grid; grid-template-columns: minmax(120px, 160px) minmax(0, 1fr); gap: 12px; align-items: center; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-2); }
+    .event-time { color: var(--muted); font-size: 12px; }
+    .event-main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+    .event-kind { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+    .event-count { color: var(--muted); font-size: 12px; }
+    .text-error { color: var(--error); }
+    button {
+      cursor: pointer;
+      color: var(--text);
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 8px 12px;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    button:hover { border-color: var(--accent); color: #e0f2fe; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    footer { margin-top: 8px; color: var(--muted); font-size: 12px; text-align: center; }
+    @media (max-width: 640px) {
+      .page { padding: 18px 12px 30px; }
+      .hero-top { flex-direction: column; }
+      .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .event-row { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header class="hero">
+      <div class="hero-top">
+        <div>
+          <p class="eyebrow">Private operations console</p>
+          <h1>Aztarna operations</h1>
+        </div>
+        <form method="post" action="/ops/auth/logout">
+          <button type="submit">Sign out</button>
+        </form>
+      </div>
+      <div class="hero-status">
+        <span id="hero-status" class="pill pill-neutral">Loading</span>
+        <span id="last-updated" class="muted">Waiting for first snapshot…</span>
+        <span id="stale-badge" class="pill pill-warn hidden">Stale</span>
+        <span id="poll-note" class="muted">Auto-refresh every 5 s</span>
+      </div>
+      <div id="error-banner" class="banner banner-error hidden" role="alert"></div>
+      <dl class="metrics">
+        <div><dt>Health</dt><dd id="metric-health">—</dd></div>
+        <div><dt>Started</dt><dd id="metric-started">—</dd></div>
+        <div><dt>Uptime</dt><dd id="metric-uptime">—</dd></div>
+        <div><dt>Image</dt><dd id="metric-image" class="mono">—</dd></div>
+        <div><dt>TLE age</dt><dd id="metric-tle-age">—</dd></div>
+        <div><dt>Weather budget</dt><dd id="metric-budget">—</dd></div>
+      </dl>
+    </header>
+
+    <noscript><p class="banner banner-error">JavaScript is required to load the operational snapshot.</p></noscript>
+
+    <main>
+      <section class="panel" id="sources" aria-labelledby="sources-title">
+        <div class="panel-head">
+          <h2 id="sources-title">Source checks</h2>
+          <p class="muted">Last result per event source; “never run” differs from “ran with zero events”.</p>
+        </div>
+        <div id="sources-body" class="cards">
+          <p class="empty">Waiting for the first snapshot…</p>
+        </div>
+      </section>
+
+      <div class="grid">
+        <section class="panel" id="weather" aria-labelledby="weather-title">
+          <div class="panel-head">
+            <h2 id="weather-title">Weather</h2>
+            <p class="muted">Budget and cache aggregates</p>
+          </div>
+          <div id="weather-body">
+            <p class="empty">Waiting for the first snapshot…</p>
+          </div>
+        </section>
+
+        <section class="panel" id="forecast" aria-labelledby="forecast-title">
+          <div class="panel-head">
+            <h2 id="forecast-title">Forecast cache</h2>
+            <p class="muted">Process-local forecast LRU</p>
+          </div>
+          <div id="forecast-body">
+            <p class="empty">Waiting for the first snapshot…</p>
+          </div>
+        </section>
+      </div>
+
+      <section class="panel" id="tle" aria-labelledby="tle-title">
+        <div class="panel-head">
+          <h2 id="tle-title">TLE refresh</h2>
+          <p class="muted">Scheduler heartbeat, file age and satellite epochs</p>
+        </div>
+        <div id="tle-body">
+          <p class="empty">Waiting for the first snapshot…</p>
+        </div>
+      </section>
+
+      <section class="panel" id="events" aria-labelledby="events-title">
+        <div class="panel-head">
+          <h2 id="events-title">Recent activity</h2>
+          <p class="muted">Bounded, deduplicated events since process start</p>
+        </div>
+        <div id="events-body">
+          <p class="empty">Waiting for the first snapshot…</p>
+        </div>
+      </section>
+    </main>
+
+    <footer>Read-only snapshot. No coordinates, IPs, emails or queries are exposed.</footer>
+  </div>
+
+  <script>
+    "use strict";
+
+    const POLL_MS = 5000;
+    const STALE_MS = 15000;
+    const RELATIVE = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+    const NUMBER = new Intl.NumberFormat("en");
+
+    let latest = null;
+    let lastSuccess = null;
+    let lastError = null;
+    let timer = null;
+    let inFlight = false;
+
+    const $ = (id) => document.getElementById(id);
+
+    function node(tag, className, text) {
+      const element = document.createElement(tag);
+      if (className) element.className = className;
+      if (text !== undefined && text !== null) element.textContent = text;
+      return element;
+    }
+
+    function clear(element) {
+      element.replaceChildren();
+    }
+
+    function parseDate(value) {
+      if (!value) return null;
+      const date = new Date(value);
+      return Number.isNaN(date.getTime()) ? null : date;
+    }
+
+    function formatRelative(value) {
+      const date = parseDate(value);
+      if (!date) return "Never";
+      const diff = date.getTime() - Date.now();
+      const abs = Math.abs(diff);
+      let unit = "second";
+      let amount = Math.round(diff / 1000);
+      if (abs >= 86400000) {
+        unit = "day";
+        amount = Math.round(diff / 86400000);
+      } else if (abs >= 3600000) {
+        unit = "hour";
+        amount = Math.round(diff / 3600000);
+      } else if (abs >= 60000) {
+        unit = "minute";
+        amount = Math.round(diff / 60000);
+      }
+      return RELATIVE.format(amount, unit);
+    }
+
+    function formatDateTime(value) {
+      const date = parseDate(value);
+      return date ? date.toLocaleString() : "—";
+    }
+
+    function formatDuration(seconds) {
+      if (seconds === null || seconds === undefined) return "—";
+      let remaining = Math.max(0, Math.round(seconds));
+      const days = Math.floor(remaining / 86400);
+      remaining -= days * 86400;
+      const hours = Math.floor(remaining / 3600);
+      remaining -= hours * 3600;
+      const minutes = Math.floor(remaining / 60);
+      remaining -= minutes * 60;
+      const parts = [];
+      if (days) parts.push(`${days}d`);
+      if (hours) parts.push(`${hours}h`);
+      if (minutes && !days) parts.push(`${minutes}m`);
+      if (!days && !hours) parts.push(`${remaining}s`);
+      return parts.join(" ");
+    }
+
+    function formatMs(milliseconds) {
+      if (milliseconds === null || milliseconds === undefined) return "—";
+      if (milliseconds < 1000) return `${milliseconds} ms`;
+      return `${(milliseconds / 1000).toFixed(2)} s`;
+    }
+
+    function formatHours(hours) {
+      if (hours === null || hours === undefined) return "Missing";
+      return `${Number(hours).toFixed(1)} h`;
+    }
+
+    function formatNumber(value) {
+      if (value === null || value === undefined) return "—";
+      return NUMBER.format(value);
+    }
+
+    function pill(text, kind = "neutral") {
+      return node("span", `pill pill-${kind}`, text);
+    }
+
+    function timeNode(value, fallback) {
+      const date = parseDate(value);
+      if (!date) return node("span", "muted", fallback || "Never");
+      const span = node("span", "", formatRelative(value));
+      span.title = formatDateTime(value);
+      return span;
+    }
+
+    function dateNode(value) {
+      const date = parseDate(value);
+      if (!date) return node("span", "muted", "—");
+      const span = node("span", "", date.toLocaleString());
+      span.title = value;
+      return span;
+    }
+
+    function kv(rows) {
+      const list = node("dl", "kv");
+      for (const [label, value] of rows) {
+        const row = node("div", "kv-row");
+        row.append(node("dt", "", label));
+        const dd = node("dd");
+        if (value instanceof Node) {
+          dd.append(value);
+        } else {
+          dd.textContent = value === null || value === undefined ? "—" : String(value);
+        }
+        row.append(dd);
+        list.append(row);
+      }
+      return list;
+    }
+
+    function sourceOutcome(source) {
+      if (source.last_outcome === "OK") {
+        const label = source.last_event_count === 0 ? "OK · 0 events" : "OK";
+        return pill(label, "ok");
+      }
+      if (source.last_outcome === "FAILED") return pill("Failed", "error");
+      return pill("Never run", "muted");
+    }
+
+    function weatherOutcome(outcome) {
+      const labels = {
+        FRESH_CACHE: ["Fresh cache", "ok"],
+        FETCHED: ["Fetched", "ok"],
+        STALE_CACHE: ["Stale cache", "warn"],
+        BUDGET_DENIED: ["Budget denied", "warn"],
+        UNKNOWN: ["Unknown", "warn"],
+      };
+      const entry = labels[outcome];
+      if (!entry) return pill("No calls yet", "muted");
+      return pill(entry[0], entry[1]);
+    }
+
+    function eventPill(event) {
+      const code = event.code || "UNKNOWN";
+      let kind = "neutral";
+      if (code.includes("NOT_ALLOWED") || code.includes("FAILED") || code.includes("DENIED") || code.includes("UNAVAILABLE")) {
+        kind = "warn";
+      }
+      if (code === "LOGIN_OK") kind = "ok";
+      return pill(code, kind);
+    }
+
+    function renderHero() {
+      const data = latest;
+      const health = data.health || {};
+      const status = health.status || "unknown";
+      const hero = $("hero-status");
+      if (status === "ok") {
+        hero.textContent = "Operational";
+        hero.className = "pill pill-ok";
+      } else if (status === "degraded") {
+        hero.textContent = "Degraded";
+        hero.className = "pill pill-warn";
+      } else {
+        hero.textContent = "Unknown";
+        hero.className = "pill pill-neutral";
+      }
+
+      $("metric-health").textContent = status;
+      const started = data.runtime && data.runtime.started_at;
+      const startedNode = $("metric-started");
+      startedNode.textContent = started ? formatDateTime(started) : "—";
+      if (started) startedNode.title = started;
+      $("metric-uptime").textContent = formatDuration(data.runtime && data.runtime.uptime_seconds);
+      const image = $("metric-image");
+      const imageSha = data.runtime && data.runtime.image_sha ? data.runtime.image_sha : "unknown";
+      image.textContent = imageSha;
+      image.classList.toggle("muted", imageSha === "unknown");
+      $("metric-tle-age").textContent = formatHours(health.tle_age_hours);
+      const budget = data.weather && data.weather.budget ? data.weather.budget : {};
+      $("metric-budget").textContent = `${formatNumber(health.weather_budget_left)} / ${formatNumber(budget.limit)}`;
+    }
+
+    function renderSources(sources) {
+      const body = $("sources-body");
+      clear(body);
+      if (!sources.length) {
+        body.append(node("p", "empty", "No source data."));
+        return;
+      }
+      for (const source of sources) {
+        const card = node("article", "card");
+        const head = node("div", "card-head");
+        head.append(node("h3", "card-title", source.name || "Unknown source"));
+        head.append(sourceOutcome(source));
+        card.append(head);
+        card.append(kv([
+          ["Last run", timeNode(source.last_run_at, "Never run")],
+          ["Duration", formatMs(source.last_duration_ms)],
+          ["Events", source.last_event_count === null || source.last_event_count === undefined ? "—" : formatNumber(source.last_event_count)],
+          ["Consecutive failures", formatNumber(source.consecutive_failures)],
+          ["Last error", source.last_error || "—"],
+        ]));
+        if (source.last_outcome === "OK" && source.last_event_count === 0) {
+          card.append(node("p", "note", "Completed successfully with zero events."));
+        }
+        body.append(card);
+      }
+    }
+
+    function renderWeather(weather) {
+      const body = $("weather-body");
+      clear(body);
+      const budget = weather.budget || {};
+      const used = Number(budget.used || 0);
+      const limit = Number(budget.limit || 0);
+      const percent = limit > 0 ? Math.min(100, Math.max(0, (used / limit) * 100)) : 0;
+      const progress = node("div", "progress");
+      const fill = node("span");
+      fill.style.width = `${percent}%`;
+      if (percent >= 100) fill.classList.add("progress-error");
+      else if (percent >= 80) fill.classList.add("progress-warn");
+      progress.append(fill);
+      const budgetBox = node("div", "budget");
+      budgetBox.append(progress);
+      budgetBox.append(node("p", "small", `${formatNumber(used)} used · ${formatNumber(budget.remaining)} remaining · limit ${formatNumber(limit)}`));
+      body.append(budgetBox);
+      const cache = weather.cache || {};
+      body.append(kv([
+        ["Budget reset", timeNode(budget.reset_at, "No active window")],
+        ["Cache entries", `${formatNumber(cache.entries)} (${formatNumber(cache.fresh)} fresh, ${formatNumber(cache.stale)} stale)`],
+        ["Last outcome", weatherOutcome(weather.last_outcome)],
+      ]));
+      const outcomes = Object.entries(weather.outcomes || {});
+      if (outcomes.length) {
+        const chips = node("div", "chips");
+        for (const [name, count] of outcomes) {
+          chips.append(node("span", "chip", `${name} × ${formatNumber(count)}`));
+        }
+        body.append(chips);
+      } else {
+        body.append(node("p", "empty", "No weather decisions yet."));
+      }
+      body.append(node("p", "note", "Aggregates only; no coordinates are exposed."));
+    }
+
+    function renderTle(tle) {
+      const body = $("tle-body");
+      clear(body);
+      const heartbeat = tle.heartbeat || {};
+      const file = tle.file || {};
+      const staleAfter = tle.stale_after_hours;
+      const ageNode = node("span", "", file.exists ? formatHours(file.age_hours) : "Missing");
+      if (file.exists && staleAfter !== null && staleAfter !== undefined && file.age_hours !== null && file.age_hours > staleAfter) {
+        ageNode.className = "text-error";
+      }
+      const heartbeatPill = heartbeat.overdue
+        ? pill("Overdue", "error")
+        : heartbeat.last_completed_at
+          ? pill("On time", "ok")
+          : pill("Startup grace", "neutral");
+      body.append(kv([
+        ["Heartbeat", heartbeatPill],
+        ["Last started", timeNode(heartbeat.last_started_at, "Never")],
+        ["Last completed", timeNode(heartbeat.last_completed_at, "Never")],
+        ["Last origin", heartbeat.last_origin || "—"],
+        ["Consecutive failures", formatNumber(heartbeat.consecutive_failures)],
+        ["Last error", heartbeat.last_error || "—"],
+        ["File age", ageNode],
+        ["Stale after", staleAfter === null || staleAfter === undefined ? "—" : `${staleAfter} h`],
+        ["Last attempt origin", tle.last_attempt_origin || "—"],
+        ["Satellite cutoff", tle.max_age_days === null || tle.max_age_days === undefined ? "—" : `${tle.max_age_days} days`],
+      ]));
+      const satellites = tle.satellites || [];
+      if (!satellites.length) {
+        body.append(node("p", "empty", "No satellite TLE epochs available."));
+        return;
+      }
+      const wrap = node("div", "table-wrap");
+      const table = node("table");
+      const head = node("thead");
+      const headRow = node("tr");
+      for (const label of ["Satellite", "NORAD", "Epoch", "Age", "Status"]) {
+        headRow.append(node("th", "", label));
+      }
+      head.append(headRow);
+      table.append(head);
+      const tbody = node("tbody");
+      for (const satellite of satellites) {
+        const row = node("tr");
+        row.append(node("td", "", satellite.name || "—"));
+        row.append(node("td", "mono", satellite.norad_id === null || satellite.norad_id === undefined ? "—" : String(satellite.norad_id)));
+        const epoch = node("td");
+        epoch.append(dateNode(satellite.epoch));
+        row.append(epoch);
+        row.append(node("td", "", satellite.age_days === null || satellite.age_days === undefined ? "—" : `${Number(satellite.age_days).toFixed(1)} d`));
+        const status = node("td");
+        status.append(satellite.stale ? pill("Stale", "warn") : pill("Current", "ok"));
+        row.append(status);
+        tbody.append(row);
+      }
+      table.append(tbody);
+      wrap.append(table);
+      body.append(wrap);
+    }
+
+    function renderForecastCache(cache) {
+      const body = $("forecast-body");
+      clear(body);
+      const hits = Number(cache.hits || 0);
+      const misses = Number(cache.misses || 0);
+      const total = hits + misses;
+      const rate = total ? `${Math.round((hits / total) * 100)}%` : "—";
+      body.append(kv([
+        ["Hits", formatNumber(cache.hits)],
+        ["Misses", formatNumber(cache.misses)],
+        ["Hit rate", rate],
+        ["Entries", `${formatNumber(cache.currsize)} / ${formatNumber(cache.maxsize)}`],
+      ]));
+    }
+
+    function renderEvents(events) {
+      const body = $("events-body");
+      clear(body);
+      if (!events.length) {
+        body.append(node("p", "empty", "No events since process start."));
+        return;
+      }
+      const list = node("ol", "events");
+      for (const event of events) {
+        const item = node("li", "event-row");
+        const time = node("div", "event-time");
+        time.append(timeNode(event.at, "—"));
+        const main = node("div", "event-main");
+        main.append(node("span", "event-kind", event.kind || "event"));
+        main.append(eventPill(event));
+        if (event.count > 1) {
+          const count = node("span", "event-count", `×${formatNumber(event.count)}`);
+          count.title = `Last at ${formatDateTime(event.last_at)}`;
+          main.append(count);
+        }
+        item.append(time, main);
+        list.append(item);
+      }
+      body.append(list);
+    }
+
+    function renderError() {
+      const banner = $("error-banner");
+      if (lastError) {
+        banner.textContent = `Could not refresh the snapshot (${lastError}). Showing the last successful data; retrying every ${POLL_MS / 1000} s.`;
+        banner.classList.remove("hidden");
+      } else {
+        banner.textContent = "";
+        banner.classList.add("hidden");
+      }
+    }
+
+    function updateUpdated() {
+      const updated = $("last-updated");
+      const stale = $("stale-badge");
+      if (!lastSuccess) {
+        updated.textContent = "Waiting for first snapshot…";
+        updated.removeAttribute("title");
+        stale.classList.add("hidden");
+        return;
+      }
+      const serverDate = latest && parseDate(latest.generated_at);
+      const date = serverDate || new Date(lastSuccess);
+      updated.textContent = `Updated ${date.toLocaleTimeString()}`;
+      updated.title = date.toLocaleString();
+      stale.classList.toggle("hidden", Date.now() - lastSuccess <= STALE_MS);
+    }
+
+    function render() {
+      if (latest) {
+        renderHero();
+        renderSources(latest.sources || []);
+        renderWeather(latest.weather || {});
+        renderForecastCache(latest.forecast_cache || {});
+        renderTle(latest.tle || {});
+        renderEvents(latest.events || []);
+      } else if (lastError) {
+        const hero = $("hero-status");
+        hero.textContent = "Unavailable";
+        hero.className = "pill pill-error";
+      }
+      renderError();
+      updateUpdated();
+    }
+
+    async function load() {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const response = await fetch("/ops/api/status", {
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: { Accept: "application/json" },
+        });
+        if (response.status === 401) {
+          window.location.replace("/ops/auth/login?rd=/ops");
+          return;
+        }
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        latest = await response.json();
+        lastSuccess = Date.now();
+        lastError = null;
+        render();
+      } catch (error) {
+        lastError = error instanceof Error ? error.message : String(error);
+        render();
+      } finally {
+        inFlight = false;
+      }
+    }
+
+    function schedule() {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (document.hidden) return;
+      timer = setTimeout(async () => {
+        await load();
+        schedule();
+      }, POLL_MS);
+    }
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        if (timer !== null) clearTimeout(timer);
+        timer = null;
+      } else {
+        load().finally(schedule);
+      }
+    });
+
+    $("poll-note").textContent = `Auto-refresh every ${POLL_MS / 1000} s`;
+    load().finally(schedule);
+  </script>
+</body>
+</html>
