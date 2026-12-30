@@ -39,6 +39,21 @@ The base URL comes from `BuildConfig.API_BASE_URL`. Point a debug build at a loc
 Tests parse `app/src/test/resources/fixtures/`, which holds real responses captured from production;
 one case injects unknown fields and an unknown category to keep the tolerant-parsing promise honest.
 
+## Local database
+
+`core/database/` is the Room side of `PRODUCT.md` §6: `CelestialEventEntity` (flattened event),
+`ForecastCacheEntity` (one row: metadata, the `tonight` block and the rounded coordinates the
+forecast belongs to) and `ForecastDao.replaceForecast`, which writes a whole response in a single
+transaction so the agenda and the cache can never come from different syncs.
+
+- **Timestamps are epoch milliseconds in entities**, ISO-8601 in the API. `BootReceiver` compares
+  them to "now" to reschedule alerts, and an integer comparison does not depend on the server
+  keeping one string format.
+- **The schema JSON is committed** under `app/schemas/`, so the first migration is written against
+  a reviewed version 1 instead of guessed from the entity diff.
+- **DAO tests run in CI**: they use Robolectric with an in-memory database, not an emulator, so
+  "opening the app offline" is covered by the same job as everything else.
+
 ## Building
 
 ```
