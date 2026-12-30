@@ -1,0 +1,30 @@
+name: android
+
+on:
+  pull_request:
+    paths: ["android/**", ".github/workflows/android.yml"]
+  push:
+    branches: [main]
+    paths: ["android/**", ".github/workflows/android.yml"]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: android
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: gradle/actions/wrapper-validation@v6.5.0
+      - uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      # Gradle caches plus the configuration cache. The SDK platform and build tools for compileSdk
+      # are downloaded by AGP on first use; the runner image already has the licences accepted.
+      - uses: gradle/actions/setup-gradle@v6.5.0
+      - run: ./gradlew assembleDebug lint testDebugUnitTest --stacktrace

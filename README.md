@@ -28,4 +28,5 @@ weather, verdict, alert times and tips. API docs are at `/docs`.
 
 - **Backend:** working. Sky, satellite and meteor sources, weather evaluation, app-version gate,
   CI. See [`backend/README.md`](backend/README.md).
-- **Android:** not started.
+- **Android:** scaffold in place (one `:app` module, empty Home screen). See
+  [`android/README.md`](android/README.md).
