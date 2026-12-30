@@ -1,0 +1,118 @@
+<resources>
+    <string name="app_name">Aztarna</string>
+    <string name="home_title">Esta noche</string>
+    <string name="home_placeholder">El pronóstico del servidor aparecerá aquí.</string>
+
+    <string name="action_cancel">Cancelar</string>
+
+    <string name="location_title">¿Dónde estás?</string>
+    <string name="location_body">Aztarna solo necesita saber más o menos dónde estás — unos 11 km — para comprobar si el cielo sobre ti estará despejado.</string>
+    <string name="location_use_device">Usar mi ubicación</string>
+    <string name="location_locating">Buscando tu ubicación…</string>
+    <string name="location_choose_city">Elegir una ciudad</string>
+    <string name="location_permission_denied">Sin permiso de ubicación. Puedes elegir una ciudad igualmente.</string>
+    <string name="location_provider_disabled">La ubicación está desactivada en los ajustes del dispositivo.</string>
+    <string name="location_no_signal">No pudimos encontrar tu ubicación.</string>
+
+    <string name="city_picker_title">Elige una ciudad</string>
+    <string name="city_picker_hint">Nombre de la ciudad</string>
+    <string name="city_picker_search">Buscar</string>
+    <string name="city_picker_empty">Ninguna ciudad coincide con ese nombre.</string>
+    <string name="city_picker_failed">No se pudo buscar ahora mismo.</string>
+
+    <!-- Códigos de la API (PRODUCT.md §5). Una entrada por cada código que puede mandar el
+         backend; los desconocidos se ignoran. -->
+
+    <string name="target_iss">ISS</string>
+    <string name="target_tiangong">Tiangong</string>
+    <string name="target_full_moon">Luna llena</string>
+    <string name="target_supermoon">Superluna</string>
+    <string name="target_mars_opposition">Marte en oposición</string>
+    <string name="target_jupiter_opposition">Júpiter en oposición</string>
+    <string name="target_saturn_opposition">Saturno en oposición</string>
+    <string name="target_total_lunar_eclipse">Eclipse total de Luna</string>
+    <string name="target_partial_lunar_eclipse">Eclipse parcial de Luna</string>
+    <string name="target_quadrantids">Cuadrántidas</string>
+    <string name="target_lyrids">Líridas</string>
+    <string name="target_eta_aquariids">Eta Acuáridas</string>
+    <string name="target_southern_delta_aquariids">Delta Acuáridas del Sur</string>
+    <string name="target_perseids">Perseidas</string>
+    <string name="target_draconids">Dracónidas</string>
+    <string name="target_orionids">Oriónidas</string>
+    <string name="target_leonids">Leónidas</string>
+    <string name="target_geminids">Gemínidas</string>
+    <string name="target_ursids">Úrsidas</string>
+
+    <string name="body_moon">la Luna</string>
+    <string name="body_mercury">Mercurio</string>
+    <string name="body_venus">Venus</string>
+    <string name="body_mars">Marte</string>
+    <string name="body_jupiter">Júpiter</string>
+    <string name="body_saturn">Saturno</string>
+    <string name="conjunction_format">%1$s y %2$s</string>
+
+    <string name="reason_good_conditions">Buenas condiciones</string>
+    <string name="reason_too_cloudy">Demasiado nublado</string>
+    <string name="reason_weather_unknown">No hay datos del tiempo</string>
+    <string name="reason_too_low">Demasiado bajo en el cielo</string>
+    <string name="reason_too_faint">Demasiado tenue</string>
+    <string name="reason_moon_glare">Deslucido por la luz de la Luna</string>
+
+    <string name="condition_clear">Despejado</string>
+    <string name="condition_partly_cloudy">Parcialmente nublado</string>
+    <string name="condition_overcast">Cubierto</string>
+
+    <string name="brightness_very_bright">Muy brillante</string>
+    <string name="brightness_bright">Brillante</string>
+    <string name="brightness_visible">Visible</string>
+
+    <string name="height_high">Alto en el cielo</string>
+    <string name="height_mid">A media altura</string>
+    <string name="height_low">Bajo en el horizonte</string>
+
+    <string name="direction_n">norte</string>
+    <string name="direction_nne">nornoreste</string>
+    <string name="direction_ne">noreste</string>
+    <string name="direction_ene">estenoreste</string>
+    <string name="direction_e">este</string>
+    <string name="direction_ese">estesureste</string>
+    <string name="direction_se">sureste</string>
+    <string name="direction_sse">sursureste</string>
+    <string name="direction_s">sur</string>
+    <string name="direction_ssw">sursuroeste</string>
+    <string name="direction_sw">suroeste</string>
+    <string name="direction_wsw">oestesuroeste</string>
+    <string name="direction_w">oeste</string>
+    <string name="direction_wnw">oestenoroeste</string>
+    <string name="direction_nw">noroeste</string>
+    <string name="direction_nnw">nor-noroeste</string>
+
+    <string name="tip_dark_adapt">Dale 15–20 minutos a tus ojos en la oscuridad. Evita la pantalla del móvil o usa luz roja.</string>
+    <string name="tip_away_from_lights">Busca un sitio lejos de las farolas y con buena vista del cielo.</string>
+    <string name="tip_naked_eye">No hace falta ningún equipo: se ve a simple vista.</string>
+    <string name="tip_binoculars">Con prismáticos se ve mucho más detalle. Apóyalos en algo firme.</string>
+    <string name="tip_best_at_peak_time">Está más alto hacia la hora del máximo: menos atmósfera y vista más nítida.</string>
+    <string name="tip_dress_warm">Abrígate y lleva una manta o una silla reclinable.</string>
+    <string name="tip_photo_tripod">Para fotos, pon el móvil en un trípode y usa el modo noche o una exposición larga.</string>
+    <string name="tip_arrive_early">Sal unos minutos antes: un paso dura solo unos minutos.</string>
+    <string name="tip_face_start_direction">Mira hacia la dirección de salida: aparece por ahí y cruza el cielo con paso firme.</string>
+    <string name="tip_steady_moving_star">Parece una estrella brillante y fija que se mueve rápido. Las luces intermitentes son aviones.</string>
+    <string name="tip_shadow_fade">Puede desvanecerse a media altura al entrar en la sombra de la Tierra.</string>
+    <string name="tip_photo_trail">Una exposición de 10–30 segundos con trípode captura su estela entre las estrellas.</string>
+    <string name="tip_best_before_dawn">La actividad sube pasada la medianoche y es mejor antes del amanecer, cuando el radiante está alto.</string>
+    <string name="tip_look_wide">Túmbate y abarca todo el cielo que puedas. Los meteoros aparecen en cualquier parte, no solo en el radiante.</string>
+    <string name="tip_be_patient">Observa al menos 30–60 minutos: los meteoros llegan a rachas.</string>
+    <string name="tip_watch_moonrise">Mírala salir: baja en el horizonte se ve más grande y más anaranjada.</string>
+    <string name="tip_moon_landmark_photo">Al salir la Luna, encuádrala con un edificio o un paisaje para una foto llamativa.</string>
+    <string name="tip_supermoon_brighter">Solo es un poco más grande de lo normal, pero se nota más brillante.</string>
+    <string name="tip_eclipse_safe">Los eclipses de Luna se pueden ver a simple vista sin ningún riesgo.</string>
+    <string name="tip_totality_color">Durante la totalidad, la Luna se vuelve de un rojo cobrizo.</string>
+    <string name="tip_partial_bite">Mira cómo la sombra oscura de la Tierra le va “mordiendo” la Luna.</string>
+    <string name="tip_steady_light">Los planetas brillan con luz fija; las estrellas parpadean.</string>
+    <string name="tip_opposition_brightest">En la oposición el planeta está en su punto más cercano y brillante del año, visible toda la noche.</string>
+    <string name="tip_jupiter_moons">Con prismáticos bien apoyados se ven las cuatro lunas mayores de Júpiter como puntitos en línea.</string>
+    <string name="tip_saturn_rings">Cualquier telescopio pequeño muestra los anillos de Saturno.</string>
+    <string name="tip_mars_color">Fíjate en su color rojo anaranjado.</string>
+    <string name="tip_conjunction_pair">Busca dos puntos brillantes muy juntos; con prismáticos caben los dos en el campo de visión.</string>
+    <string name="tip_twilight_photo">Buena foto al anochecer con un paisaje en primer plano.</string>
+</resources>
