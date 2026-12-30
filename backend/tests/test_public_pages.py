@@ -33,6 +33,12 @@ def test_branding_home_links_to_console_privacy_and_terms():
     assert "sky forecast" in html.lower()
 
 
+def test_branding_home_does_not_link_to_itself():
+    html = client.get("/about/").text
+    assert 'href="/about"' not in html
+    assert 'href="/about/"' not in html
+
+
 def test_privacy_policy_discloses_google_data_use():
     html = client.get("/about/privacy").text
     for needle in (
