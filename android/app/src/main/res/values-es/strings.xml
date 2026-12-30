@@ -1,7 +1,5 @@
 <resources>
     <string name="app_name">Aztarna</string>
-    <string name="home_title">Esta noche</string>
-    <string name="home_placeholder">El pronóstico del servidor aparecerá aquí.</string>
 
     <string name="action_cancel">Cancelar</string>
 
@@ -115,4 +113,37 @@
     <string name="tip_mars_color">Fíjate en su color rojo anaranjado.</string>
     <string name="tip_conjunction_pair">Busca dos puntos brillantes muy juntos; con prismáticos caben los dos en el campo de visión.</string>
     <string name="tip_twilight_photo">Buena foto al anochecer con un paisaje en primer plano.</string>
+    <string name="action_retry">Reintentar</string>
+
+    <string name="hero_condition">%1$s esta noche</string>
+    <string name="hero_rest_title">No hay cielo despejado esta noche</string>
+    <string name="hero_next_chance">Próxima ocasión clara: %1$s</string>
+    <string name="hero_nothing">No hay nada que merezca salir en los próximos días.</string>
+
+    <string name="fact_window">%1$s – %2$s</string>
+    <string name="fact_elevation">hasta %1$d°</string>
+    <string name="fact_direction">mira al %1$s</string>
+
+    <string name="countdown_in">Dentro de %1$s</string>
+    <string name="countdown_now">Ahora</string>
+    <string name="countdown_over">Ya pasó</string>
+
+    <string name="duration_minutes">%1$d min</string>
+    <string name="duration_hours_minutes">%1$d h %2$d min</string>
+
+    <string name="night_tonight">Esta noche</string>
+    <string name="night_tomorrow">Mañana</string>
+
+    <string name="notice_stale">Mostrando el pronóstico anterior.</string>
+    <string name="notice_failed">No se pudo actualizar. Mostrando el último pronóstico.</string>
+
+    <string name="error_offline">Estás sin conexión y todavía no hay pronóstico guardado.</string>
+    <string name="error_server">El servidor no devolvió ningún pronóstico.</string>
+
+    <string name="detail_facts_title">Detalles</string>
+    <string name="detail_peak">Mejor sobre las %1$s</string>
+    <string name="detail_clouds">%1$d%% de nubes</string>
+    <string name="detail_alert">Aviso a las %1$s</string>
+    <string name="detail_no_alert">Sin aviso: este evento no merece la pena.</string>
+    <string name="detail_tips_title">Consejos</string>
 </resources>

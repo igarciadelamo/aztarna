@@ -1,7 +1,5 @@
 <resources>
     <string name="app_name">Aztarna</string>
-    <string name="home_title">Tonight</string>
-    <string name="home_placeholder">The forecast from the server will appear here.</string>
 
     <string name="action_cancel">Cancel</string>
 
@@ -123,4 +121,37 @@
     <string name="tip_mars_color">Look for its orange-red color.</string>
     <string name="tip_conjunction_pair">Look for two bright points very close together; binoculars fit both in one view.</string>
     <string name="tip_twilight_photo">Great photo after dusk with a landscape in the foreground.</string>
+    <string name="action_retry">Try again</string>
+
+    <string name="hero_condition">%1$s tonight</string>
+    <string name="hero_rest_title">No clear sky tonight</string>
+    <string name="hero_next_chance">Next clear chance: %1$s</string>
+    <string name="hero_nothing">Nothing worth going out for in the next few days.</string>
+
+    <string name="fact_window">%1$s – %2$s</string>
+    <string name="fact_elevation">up to %1$d°</string>
+    <string name="fact_direction">look %1$s</string>
+
+    <string name="countdown_in">In %1$s</string>
+    <string name="countdown_now">Now</string>
+    <string name="countdown_over">Finished</string>
+
+    <string name="duration_minutes">%1$d min</string>
+    <string name="duration_hours_minutes">%1$d h %2$d min</string>
+
+    <string name="night_tonight">Tonight</string>
+    <string name="night_tomorrow">Tomorrow</string>
+
+    <string name="notice_stale">Showing the previous forecast.</string>
+    <string name="notice_failed">Could not refresh. Showing the last forecast.</string>
+
+    <string name="error_offline">You are offline and there is no stored forecast yet.</string>
+    <string name="error_server">The server did not return a forecast.</string>
+
+    <string name="detail_facts_title">Details</string>
+    <string name="detail_peak">Best around %1$s</string>
+    <string name="detail_clouds">%1$d%% cloud cover</string>
+    <string name="detail_alert">Alert at %1$s</string>
+    <string name="detail_no_alert">No alert: this event is not worth going out for.</string>
+    <string name="detail_tips_title">Tips</string>
 </resources>

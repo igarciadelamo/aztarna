@@ -90,6 +90,24 @@ serialized with a `Mutex`, so a screen and a worker asking at the same time do n
 The location lives in DataStore (`core/datastore`) and is rounded on write; each cache row stores the
 coordinates it was computed for, which is what makes "the cache is for another city" detectable.
 
+## Home screen
+
+`feature/home/presentation` renders what the server decided; it computes nothing.
+
+- **Hero card:** the event `tonight.highlight_event_id` points at — target, brightness/height labels,
+  the window, peak elevation, where to look and a live countdown. When the highlight is `null` it
+  shows the honest rest state with `condition_code` and the next clear chance from
+  `next_worthwhile_event_id`.
+- **Agenda grouped by night** (`ForecastFormat.groupByNight`): an event before local noon belongs to
+  the previous date's night, because a 06:28 pass is the tail of last night. Sections read "Tonight",
+  "Tomorrow" or the local date.
+- **Cloudy events are dimmed** and show their `reason_code` instead of brightness/height.
+- **Detail sheet:** facts, cloud cover, the alert time, and the first five tips the app knows.
+- **Notices:** a stale forecast (`now >= valid_until`) and a failed refresh keep the cached list on
+  screen with a retry, instead of replacing it with an error page.
+
+Still pending from #17: the sky dome and night-vision mode (#17 part 2 and 3).
+
 ## Local database
 
 `core/database/` is the Room side of `PRODUCT.md` §6: `CelestialEventEntity` (flattened event),
