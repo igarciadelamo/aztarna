@@ -142,14 +142,14 @@ backend has one model end to end.
       "tonight": {
         "dusk": "2026-11-15T17:21:00Z",
         "dawn": "2026-11-16T06:52:00Z",
-        "highlight_event_id": "SATELLITE:25544:2026-11-15T21:39:15Z",
-        "next_worthwhile_event_id": "SATELLITE:25544:2026-11-15T21:39:15Z",
+        "highlight_event_id": "SATELLITE:ISS:2026-11-15T21:39:15+00:00",
+        "next_worthwhile_event_id": "SATELLITE:ISS:2026-11-15T21:39:15+00:00",
         "cloud_cover_percent": 10,
         "condition_code": "CLEAR"
       },
       "events": [
         {
-          "id": "SATELLITE:25544:2026-11-15T21:39:15Z",
+          "id": "SATELLITE:ISS:2026-11-15T21:39:15+00:00",
           "category": "SATELLITE",
           "target": "ISS",
           "source": "CELESTRAK_SGP4",
@@ -195,7 +195,11 @@ Everything is precomputed (thin-client principle, §3):
 - **Directions:** 16-point compass codes (`N`, `NNE`, … `NW`, `NNW`). Degrees are kept for the v2 sky compass.
 - **Alert timing:** `notify_at` and `recheck_at`. Both are `null` for events that are not `is_worth_looking`.
 
-Event `id`s are unique within one response but **not stable across syncs** (orbit updates shift pass times by seconds). Clients must not rely on them across syncs (see the rescheduling rule in §3).
+Event `id`s are `CATEGORY:TARGET:<timestamp>`, where the timestamp is the event's own reference
+moment (the pass start for satellites, dusk for the night-based events). Treat the whole string as
+opaque: it is unique within one response but **not stable across syncs** (orbit updates shift pass
+times by seconds). Clients must not rely on it, or parse it, across syncs (see the rescheduling rule
+in §3).
 
 **Errors:** `400` with `{"error": "INVALID_COORDINATES"}` when `lat`/`lon` are missing, not numeric, or out of range. Upstream failures (weather, CelesTrak) never cause an error: the response is still `200`, with `weather: null` or the affected events omitted, as described in the pipeline doc.
 
