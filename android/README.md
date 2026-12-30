@@ -54,6 +54,27 @@ The base URL comes from `BuildConfig.API_BASE_URL`. Point a debug build at a loc
 Tests parse `app/src/test/resources/fixtures/`, which holds real responses captured from production;
 one case injects unknown fields and an unknown category to keep the tolerant-parsing promise honest.
 
+## Offline-first
+
+`core/data/ForecastRepository` owns the rules, Room is the source of truth, and the screen only
+collects `state`:
+
+| Situation | State |
+|---|---|
+| No location saved | `Error(NO_LOCATION, null)` |
+| No stored forecast for this location | `Loading` |
+| Stored forecast, `now < valid_until` | `Success(stale = false)` |
+| Stored forecast, `now >= valid_until` | `Success(stale = true)` |
+| Refresh failed, cache still fresh | `Success(stale = false)` — a background failure is not the user's problem |
+| Refresh failed, cache stale or absent | `Error(reason, cached)` — the screen shows `cached` with a "could not refresh" note |
+
+`refreshIfNeeded()` is what the screen calls when it opens. It only touches the network when there is
+no cache, the cache belongs to another rounded location, or `valid_until` has passed. Refreshes are
+serialized with a `Mutex`, so a screen and a worker asking at the same time do not double-fetch.
+
+The location lives in DataStore (`core/datastore`) and is rounded on write; each cache row stores the
+coordinates it was computed for, which is what makes "the cache is for another city" detectable.
+
 ## Local database
 
 `core/database/` is the Room side of `PRODUCT.md` §6: `CelestialEventEntity` (flattened event),
