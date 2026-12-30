@@ -11,7 +11,8 @@ FROM python:3.13-slim
 RUN useradd --create-home --uid 1000 app && mkdir /data && chown app /data
 WORKDIR /app
 COPY --from=build /app /app
-ENV PATH=/app/.venv/bin:$PATH DATA_DIR=/data
+ARG GIT_SHA=unknown
+ENV PATH=/app/.venv/bin:$PATH DATA_DIR=/data AZTARNA_IMAGE_SHA=$GIT_SHA
 USER app
 VOLUME /data
 EXPOSE 8000
