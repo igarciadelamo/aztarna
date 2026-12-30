@@ -25,6 +25,12 @@ def _forecast_cache() -> dict:
     }
 
 
+def _health() -> dict:
+    from aztarna import main
+
+    return main.health()
+
+
 def _tle(now: datetime) -> dict:
     from aztarna import main
 
@@ -37,6 +43,7 @@ def _tle(now: datetime) -> dict:
         },
         "satellites": satellites.tle_epochs(now),
         "max_age_days": satellites.MAX_TLE_AGE.days,
+        "stale_after_hours": main.TLE_STALE_HOURS,
         "last_attempt_origin": satellites.last_attempt_origin(),
     }
 
@@ -46,6 +53,7 @@ def snapshot(now: datetime | None = None) -> dict:
     image_sha = os.environ.get("AZTARNA_IMAGE_SHA", "").strip() or "unknown"
     return {
         "generated_at": now.isoformat(),
+        "health": _health(),
         "runtime": operations.runtime.snapshot(image_sha),
         "sources": operations.source_monitor.snapshot(
             tuple(type(source).__name__ for source in SOURCES)

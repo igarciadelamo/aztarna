@@ -73,8 +73,11 @@ AZTARNA_OPS_METADATA_URL=http://127.0.0.1:8099/.well-known/openid-configuration 
 uv run uvicorn aztarna.main:app --no-access-log
 ```
 
-Open <http://127.0.0.1:8000/ops>. The fake provider is a test double, not a conformance suite; the
-real Google client, consent and nginx are manual checks listed under [Deployment](#deployment-production).
+Open <http://127.0.0.1:8000/ops>. The page polls `/ops/api/status` every 5 s, pauses when the tab is
+hidden, and shows the health summary, source checks, weather budget/cache, forecast cache, TLE
+heartbeat/epochs and recent events. The fake provider is a test double, not a conformance suite;
+the real Google client, consent and nginx are manual checks listed under
+[Deployment](#deployment-production).
 
 ### Routes
 
@@ -83,8 +86,8 @@ real Google client, consent and nginx are manual checks listed under [Deployment
 | `GET /v1/sky-forecast?lat=&lon=` | The only product endpoint (`PRODUCT.md` §5). `400` on invalid coordinates. Responses are cached in memory for 5 min per rounded coordinate. |
 | `GET /v1/app-version?version_code=` | Update gate: returns `min_version_code`, `latest_version_code` and `action` (`FORCE_UPDATE` / `SUGGEST_UPDATE` / `NONE`). See `PRODUCT.md` §5. |
 | `GET /health` | Always `200` while serving. Returns `{"status": "ok" \| "degraded", "tle_age_hours", "weather_budget_left"}`. `degraded` means no CelesTrak download for 48 h, the hourly refresh task has not completed a check for 90 min (`TLE_CHECK_GRACE_S`), or this hour's weather budget is spent; point an uptime monitor's keyword alert at it. |
-| `GET /ops`, `GET /ops/` | Private console shell (`Cache-Control: no-store`). Anonymous requests get `302 /ops/auth/login`. |
-| `GET /ops/api/status` | Private read-only operational JSON (`no-store`). Anonymous requests get `401 {"error":"UNAUTHENTICATED"}`, never HTML. |
+| `GET /ops`, `GET /ops/` | Private read-only operations console (HTML; polls `/ops/api/status`; `Cache-Control: no-store`). Anonymous requests get `302 /ops/auth/login`. |
+| `GET /ops/api/status` | Private read-only operational JSON (`no-store`), including the `/health` summary. Anonymous requests get `401 {"error":"UNAUTHENTICATED"}`, never HTML. |
 | `GET /ops/auth/login`, `GET /ops/auth/callback` | OIDC login flow handled by Authlib (state, nonce, PKCE S256). |
 | `POST /ops/auth/logout` | Clears the console session and returns `302 /ops`. |
 | `GET /dev` | **Local only** (`AZTARNA_DEV_UI=1`, set by `make run`; 404 in Docker): app concept preview plus dev panel (`aztarna/dev.html`). See Quick Start. |
@@ -181,7 +184,8 @@ use a fixture TLE.
 - **Ops observations:** process-local and read-only: per-source last result (including "never run"
   vs "ran with zero events"), weather budget and cache aggregates, TLE heartbeat, file age, epochs
   and the 7-day cutoff, plus a bounded event ring. `/ops/api/status` only reads this state; it never
-  triggers a download, a forecast or an upstream call. A restart clears it.
+  triggers a download, a forecast or an upstream call. The `/ops` page renders that snapshot and
+  polls it every 5 s. A restart clears it.
 
 ### Configuration (environment variables)
 

@@ -163,6 +163,37 @@ def test_callback_creates_a_session_with_identity_only(idp_url):
     assert ALLOWED not in api.text
 
 
+def test_console_page_is_the_operational_dashboard(idp_url):
+    client = TestClient(make_app(idp_url), base_url="https://testserver")
+    do_login(client)
+    page = client.get("/ops")
+    assert page.status_code == 200
+    assert page.headers["cache-control"] == "no-store"
+    assert "default-src 'none'" in page.headers["content-security-policy"]
+    assert page.headers["x-content-type-options"] == "nosniff"
+    assert page.headers["x-frame-options"] == "DENY"
+    assert page.headers["referrer-policy"] == "no-referrer"
+    html = page.text
+    assert page.text == client.get("/ops/").text
+    assert "Aztarna operations" in html
+    for element_id in (
+        "hero-status",
+        "metric-started",
+        "sources",
+        "weather",
+        "forecast",
+        "tle",
+        "events",
+    ):
+        assert f'id="{element_id}"' in html
+    assert "/ops/api/status" in html
+    assert "/ops/auth/logout" in html
+    assert "response.status === 401" in html
+    assert "/ops/auth/login?rd=/ops" in html
+    assert ALLOWED not in html
+    assert "http://" not in html and "https://" not in html
+
+
 def test_login_returns_to_the_requested_ops_path(idp_url):
     client = TestClient(make_app(idp_url), base_url="https://testserver")
     page = client.get("/ops/", follow_redirects=False)
@@ -403,6 +434,7 @@ def test_status_reports_sources_weather_tle_runtime_and_events(idp_url, monkeypa
 
     assert set(body) == {
         "generated_at",
+        "health",
         "runtime",
         "sources",
         "weather",
@@ -410,6 +442,7 @@ def test_status_reports_sources_weather_tle_runtime_and_events(idp_url, monkeypa
         "tle",
         "events",
     }
+    assert body["health"] == client.get("/health").json()
     assert body["runtime"]["image_sha"] == "unknown"
     assert body["runtime"]["uptime_seconds"] >= 0
     assert body["runtime"]["started_at"]
@@ -432,6 +465,7 @@ def test_status_reports_sources_weather_tle_runtime_and_events(idp_url, monkeypa
     assert body["tle"]["heartbeat"]["last_origin"] == "startup"
     assert body["tle"]["heartbeat"]["last_completed_at"]
     assert body["tle"]["max_age_days"] == 7
+    assert body["tle"]["stale_after_hours"] == main.TLE_STALE_HOURS
     assert {satellite["norad_id"] for satellite in body["tle"]["satellites"]} == {25544, 48274}
     assert body["events"]
 

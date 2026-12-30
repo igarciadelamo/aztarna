@@ -11,6 +11,7 @@ import os
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import urlencode, urlparse
 
 from authlib.integrations.starlette_client import OAuth
@@ -26,6 +27,16 @@ GOOGLE_DISCOVERY = "https://accounts.google.com/.well-known/openid-configuration
 SESSION_MAX_AGE_S = 12 * 3600
 SESSION_COOKIE = "ops_session"
 NO_STORE = {"Cache-Control": "no-store"}
+OPS_PAGE_HEADERS = {
+    "Cache-Control": "no-store",
+    "Content-Security-Policy": (
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+        "connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+}
 REQUIRED = (
     "AZTARNA_OPS_SESSION_SECRET",
     "AZTARNA_OPS_CLIENT_ID",
@@ -162,12 +173,8 @@ ops_auth_router = APIRouter(prefix="/ops/auth", include_in_schema=False)
 @ops_router.get("", response_class=HTMLResponse)
 @ops_router.get("/", response_class=HTMLResponse)
 def console(_: Request) -> HTMLResponse:
-    return HTMLResponse(
-        '<!doctype html><html lang="en"><meta charset="utf-8">'
-        "<title>Aztarna operations</title>"
-        "<body><h1>Aztarna operations</h1><p>Signed in.</p></body></html>",
-        headers=NO_STORE,
-    )
+    html = (Path(__file__).parent / "ops.html").read_text(encoding="utf-8")
+    return HTMLResponse(html, headers=OPS_PAGE_HEADERS)
 
 
 @ops_router.get("/api/status")
