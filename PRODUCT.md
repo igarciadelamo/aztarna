@@ -241,6 +241,9 @@ force or suggest updates without shipping code.
 
 ## 6. Local Database (Room) & UI State (Compose)
 
+Room is the app's single source of truth: a sync writes the response into it in one transaction and
+the UI reads from it, so the last forecast opens instantly and offline (§3).
+
 - **Room Entities:**
   - `CelestialEventEntity`: Flattened `NormalizedSkyEvent`. It stores everything Home and
     `BootReceiver` need offline:
@@ -250,12 +253,23 @@ force or suggest updates without shipping code.
       `peakAzimuthDeg`, `endAzimuthDeg`, `endElevationDeg`, `startDirection`, `peakDirection`,
       `endDirection`, `brightnessCode`, `heightCode`, `ratePerHour`, `moonIlluminationPercent`,
       `moonElevationDeg`;
-    - weather: `cloudCoverPercent`, `conditionCode`;
-    - evaluation: `isWorthLooking`, `reasonCode`;
+    - weather: `cloudCoverPercent`, `conditionCode` (null when the weather provider failed, which is
+      not the same as a clear sky);
+    - evaluation: `isWorthLooking` (`false` when an event arrives without an evaluation) and
+      `reasonCode`;
     - `tips` as a comma-separated string.
   - `ForecastCacheEntity`: Single-row table storing forecast metadata and the whole `tonight` block:
-    `generatedAt`, `validUntil`, `tonightDusk`, `tonightDawn`, `tonightHighlightEventId`,
-    `tonightNextWorthwhileEventId`, `tonightCloudCoverPercent`, `tonightConditionCode`.
+    `generatedAt`, `validUntil`, `dusk`, `dawn`, `highlightEventId`, `nextWorthwhileEventId`,
+    `cloudCoverPercent`, `conditionCode`. It also stores the rounded `latitude`/`longitude` the
+    forecast was computed for, so a cached forecast is never shown after the user changes location.
+- **Timestamps are epoch milliseconds in the entities and ISO-8601 UTC in the API.** `BootReceiver`
+  asks "which alerts are still in the future?", and an integer comparison does not depend on the
+  server keeping one timestamp format.
+- **One sync = one transaction:** `ForecastDao.replaceForecast` deletes the events, inserts the new
+  batch and upserts the cache together, so the app never reads events from one response next to the
+  `tonight` block of another. Ids are not stable across syncs (§5), so there is no upsert by id.
+- **Schema:** `exportSchema` writes the JSON to `android/app/schemas/`, committed, so the first
+  migration can be tested against it.
 - **UI State (`HomeUiState`):** Sealed interface following Unidirectional Data Flow (`Loading`, `Success`, `Error` with cached data fallback).
 
 ---
