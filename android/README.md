@@ -3,7 +3,7 @@
 Kotlin + Jetpack Compose (Material 3) app, offline-first. See [`../PRODUCT.md`](../PRODUCT.md) for the
 product definition and architecture.
 
-No code yet.
+One Gradle module (`:app`); the package layout is in [`../PRODUCT.md` §4](../PRODUCT.md). No code yet.
 
 ## Translating Tip Codes
 

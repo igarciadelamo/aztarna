@@ -96,28 +96,36 @@ advantage (sharing code with the app) disappears with the thin-client principle.
 
 ---
 
-## 4. Project Structure (Clean Architecture / Feature-First)
+## 4. Project Structure
 
-The tree below is the proposed **package layout**, not a settled Gradle module split. Whether those
-packages become separate modules is the open decision recorded in §9.
+**One Gradle module (`:app`).** The client is one screen plus settings and computes nothing (§3), so
+separate modules would buy no isolation we need and cost a convention-plugin setup on every commit.
+The packages below are named after the modules they would become, so splitting later is moving a
+package that keeps its name, not rewriting imports. Version catalog
+(`gradle/libs.versions.toml`) from the start; `build-logic` convention plugins only once a second
+module exists.
+
+There is no `domain/` layer: the server is the domain, and a pass-through package would be a layer in
+name only. The Room entity is the app model, `core/data` is the only thing features and workers call,
+and formatting (time zone, grouping by night, localized strings) lives in the presentation layer.
 
     com.igarciadelamo.aztarna/
     │
     ├── core/
-    │   ├── network/        # HTTP client (Ktor/Retrofit) & API DTOs
+    │   ├── data/           # ForecastRepository: network -> Room, offline-first coordination
+    │   ├── network/        # HTTP client (Ktor) & API DTOs
     │   ├── database/       # Room database, Entities, DAOs, Mappers
     │   ├── datastore/      # User preferences & approximate location storage
     │   ├── workers/        # WorkManager sync & AlarmManager/BroadcastReceivers
     │   └── ui/             # Shared Material 3 theme, dark sky palette & components
     │
     ├── feature/home/
-    │   ├── data/           # Repository implementation (Offline-First coordination)
-    │   ├── domain/         # Pure Kotlin domain models & Use Cases
     │   └── presentation/   # HomeScreen (Compose), ViewModel & HomeUiState
     │
     └── feature/settings/
-        ├── domain/
         └── presentation/   # Notification toggles & manual location picker
+
+Dependencies point one way: `feature/*` → `core/*`, and nothing in `core/*` imports a feature.
 
 ---
 
@@ -267,20 +275,7 @@ force or suggest updates without shipping code.
 
 ---
 
-## 9. Open Questions
-
-### Is the module structure too heavy for the MVP?
-§4 sets out a package layout with five `core/` packages plus data/domain/presentation layers per
-feature, for one screen and a settings page. The alternative is one Gradle module with the same
-package layout, split into modules later when build times or boundaries call for it. The trade-off
-is learning value (the stated purpose of the project) against setup and maintenance overhead.
-
-With the thin-client principle (§3), the `domain/` layer and its use cases would contain almost no
-logic, which strengthens the case for the single module.
-
----
-
-## 10. Release & Play Compliance
+## 9. Release & Play Compliance
 
 The goal is a clean Google Play publication, so the repository needs the artefacts Play requires, not
 only privacy-by-design behaviour:
