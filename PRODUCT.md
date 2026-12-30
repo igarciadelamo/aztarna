@@ -286,7 +286,14 @@ the UI reads from it, so the last forecast opens instantly and offline (§3).
 ---
 
 ## 7. Google Play Permission Strategy
-1. **Approximate location, foreground only:** Requests `ACCESS_COARSE_LOCATION` (~3 km radius) only when the user opts into automatic location; never `ACCESS_FINE_LOCATION`. The location refreshes while the app is open and is saved to DataStore; background sync reuses it.
+1. **Approximate location, foreground only:** Requests `ACCESS_COARSE_LOCATION` (~3 km radius) only
+   when the user taps "Use my location"; never `ACCESS_FINE_LOCATION`. It uses the platform
+   `LocationManager` with the network provider (Wi-Fi and cell towers, no GPS, no Play Services)
+   instead of a fused provider, because the position is rounded to ~11 km anyway. A fix younger than
+   30 minutes is reused immediately; otherwise one fix is requested with a 10 s timeout, cancellable
+   from the screen. Every outcome has a way forward — permission denied, location switched off, no
+   signal, timeout — and each one leaves the city picker reachable, so there is no endless spinner.
+   The result is rounded and saved to DataStore; background sync reuses it.
 2. **No background location:** `ACCESS_BACKGROUND_LOCATION` is not requested. It would bring a Play policy declaration, a review video and a disclosure screen, for little gain: at ~11 km rounding, the saved location is rarely stale.
 3. **Manual city fallback:** If location is denied, the user searches for a city through the Open-Meteo Geocoding API (`https://geocoding-api.open-meteo.com/v1/search`, free, no key). The typed query goes **from the device directly to Open-Meteo**, not through our backend; only the chosen city's rounded coordinates are then stored and sent to the forecast API.
 4. **Notifications:** `POST_NOTIFICATIONS` (runtime permission on Android 13+) is requested in context, when the user turns alerts on. Without it the app still works as a read-only agenda.

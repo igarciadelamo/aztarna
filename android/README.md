@@ -22,6 +22,21 @@ The launcher icon is an adaptive icon: three trails plus an amber star on `#0B10
 - `store/play-store-512.png` and `store/icon-source.svg` — the Play listing asset and the artwork it
   comes from. Not packaged in the APK.
 
+## Location
+
+`core/location/` is the front door of the product: without a location, `ForecastRepository` emits
+`NO_LOCATION` and nothing can be fetched.
+
+- **Device fix:** `AndroidDeviceLocationSource` uses the platform `LocationManager` with
+  `NETWORK_PROVIDER` (Wi-Fi and cell towers): no Play Services, no GPS, because the value is rounded
+  to ~11 km anyway. A fix younger than 30 minutes is used immediately; otherwise one fix is
+  requested with a 10 s timeout and a `CancellationSignal` that fires when the user cancels.
+- **City fallback:** `KtorGeocodingApi` queries Open-Meteo **from the device** (`PRODUCT.md` §7). Our
+  backend never sees the typed name, and only the chosen rounded coordinates are stored.
+- **UI:** `feature/settings/presentation` holds the "Where are you?" card and the city picker. The
+  permission is requested from the button, never on launch, and every failure state — denied,
+  location off, no signal, timeout — keeps the city picker one tap away.
+
 ## API client
 
 `core/network/` calls the two product endpoints (`PRODUCT.md` §5) and returns `ApiResult<T>`, never

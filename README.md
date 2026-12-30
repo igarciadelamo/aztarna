@@ -28,5 +28,5 @@ weather, verdict, alert times and tips. API docs are at `/docs`.
 
 - **Backend:** working. Sky, satellite and meteor sources, weather evaluation, app-version gate,
   CI. See [`backend/README.md`](backend/README.md).
-- **Android:** scaffold, API client, Room cache and the offline-first repository in place; Home is
-  still a placeholder. See [`android/README.md`](android/README.md).
+- **Android:** scaffold, API client, Room cache, offline-first repository and location setup in
+  place; the forecast screen is still a placeholder. See [`android/README.md`](android/README.md).
