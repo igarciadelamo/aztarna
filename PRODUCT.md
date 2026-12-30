@@ -112,7 +112,7 @@ and formatting (time zone, grouping by night, localized strings) lives in the pr
     es.igarciadelamo.aztarna/
     │
     ├── core/
-    │   ├── data/           # ForecastRepository: network -> Room, offline-first coordination
+    │   ├── data/           # ForecastRepository: network -> Room, offline-first coordination; HomeUiState
     │   ├── network/        # HTTP client (Ktor) & API DTOs
     │   ├── database/       # Room database, Entities, DAOs, Mappers
     │   ├── datastore/      # User preferences & approximate location storage
@@ -120,7 +120,7 @@ and formatting (time zone, grouping by night, localized strings) lives in the pr
     │   └── ui/             # Shared Material 3 theme, dark sky palette & components
     │
     ├── feature/home/
-    │   └── presentation/   # HomeScreen (Compose), ViewModel & HomeUiState
+    │   └── presentation/   # HomeScreen (Compose) & ViewModel; the state comes from core/data
     │
     └── feature/settings/
         └── presentation/   # Notification toggles & manual location picker
@@ -270,7 +270,18 @@ the UI reads from it, so the last forecast opens instantly and offline (§3).
   `tonight` block of another. Ids are not stable across syncs (§5), so there is no upsert by id.
 - **Schema:** `exportSchema` writes the JSON to `android/app/schemas/`, committed, so the first
   migration can be tested against it.
-- **UI State (`HomeUiState`):** Sealed interface following Unidirectional Data Flow (`Loading`, `Success`, `Error` with cached data fallback).
+- **UI State (`HomeUiState`):** Sealed interface emitted by `core/data/ForecastRepository`
+  (`Loading`, `Success(forecast, stale)`, `Error(error, cached)`). It lives beside the repository
+  because the thin client adds no presentation state: the hero, the ordering and the labels are
+  decided server-side (§3). The rules it encodes:
+  - a stored forecast is only shown for the rounded location it was computed for, so changing city
+    never shows the previous city's sky;
+  - `stale` means `now >= valid_until`, so the app re-syncs instead of showing an ended night all
+    day (§2);
+  - a failed refresh is only surfaced when the cache is missing or stale, so a background failure
+    does not wipe a fresh forecast off the screen. `Error.cached` carries the last forecast, so the
+    screen can show it under a "could not refresh" note;
+  - `NO_LOCATION` is an error, not an endless `Loading`: without a location nothing can be fetched.
 
 ---
 
