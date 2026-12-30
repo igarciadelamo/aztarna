@@ -188,6 +188,8 @@ def test_console_page_is_the_operational_dashboard(idp_url):
         assert f'id="{element_id}"' in html
     assert "/ops/api/status" in html
     assert "/ops/auth/logout" in html
+    assert "/about/privacy" in html
+    assert "/about/terms" in html
     assert "response.status === 401" in html
     assert "/ops/auth/login?rd=/ops" in html
     assert ALLOWED not in html
@@ -508,7 +510,7 @@ def test_tle_epochs_without_a_file_are_empty():
 
 
 def test_weather_status_reports_aggregates_without_cache_keys():
-    weather._cache[(1.0, 2.0)] = (time.time(), {})
+    weather._cache[(123.4, 56.7)] = (time.time(), {})
     weather._budget.update(hour_start=time.time(), used=5)
 
     body = weather.status_snapshot()
@@ -516,7 +518,8 @@ def test_weather_status_reports_aggregates_without_cache_keys():
     assert body["budget"]["remaining"] == 295
     assert body["budget"]["reset_at"]
     assert body["cache"] == {"entries": 1, "fresh": 1, "stale": 0}
-    assert "1.0" not in json.dumps(body)
+    assert "123.4" not in json.dumps(body)
+    assert "56.7" not in json.dumps(body)
 
 
 def test_event_ring_deduplicates_and_stays_bounded():
