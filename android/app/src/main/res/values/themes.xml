@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- Dark only: the app is used after dusk, so the window background matches the Compose
+         background and no light frame flashes before the first composition. -->
+    <style name="Theme.Aztarna" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/night_background</item>
+    </style>
+</resources>

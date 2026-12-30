@@ -109,7 +109,7 @@ There is no `domain/` layer: the server is the domain, and a pass-through packag
 name only. The Room entity is the app model, `core/data` is the only thing features and workers call,
 and formatting (time zone, grouping by night, localized strings) lives in the presentation layer.
 
-    com.igarciadelamo.aztarna/
+    es.igarciadelamo.aztarna/
     │
     ├── core/
     │   ├── data/           # ForecastRepository: network -> Room, offline-first coordination

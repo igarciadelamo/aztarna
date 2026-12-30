@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Aztarna</string>
+    <string name="home_title">Tonight</string>
+    <string name="home_placeholder">The forecast from the server will appear here.</string>
+</resources>
