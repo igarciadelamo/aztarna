@@ -67,9 +67,10 @@
       border: 1px solid var(--border);
       border-radius: 10px;
       padding: 10px 12px;
+      min-width: 0;
     }
     dt { color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
-    dd { margin: 4px 0 0; font-weight: 600; }
+    dd { margin: 4px 0 0; font-weight: 600; overflow-wrap: anywhere; }
     .pill {
       display: inline-flex;
       align-items: center;
@@ -424,7 +425,8 @@
       $("metric-uptime").textContent = formatDuration(data.runtime && data.runtime.uptime_seconds);
       const image = $("metric-image");
       const imageSha = data.runtime && data.runtime.image_sha ? data.runtime.image_sha : "unknown";
-      image.textContent = imageSha;
+      image.textContent = imageSha.length > 12 ? `${imageSha.slice(0, 12)}…` : imageSha;
+      image.title = imageSha;
       image.classList.toggle("muted", imageSha === "unknown");
       $("metric-tle-age").textContent = formatHours(health.tle_age_hours);
       const budget = data.weather && data.weather.budget ? data.weather.budget : {};
