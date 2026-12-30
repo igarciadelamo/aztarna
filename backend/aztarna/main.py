@@ -14,7 +14,7 @@ from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
 
-from aztarna import operations, tips, weather
+from aztarna import operations, public_pages, tips, weather
 from aztarna.forecast import build_forecast
 from aztarna.models import AppVersionResponse, ForecastResponse, UpdateAction
 from aztarna.operations import TleScheduler
@@ -194,6 +194,7 @@ def build_app(
     app.add_api_route("/health", health, methods=["GET"])
     app.add_api_route("/v1/app-version", app_version, methods=["GET"])
     app.add_api_route("/v1/sky-forecast", sky_forecast, methods=["GET"])
+    app.include_router(public_pages.router)
     if env.get("AZTARNA_DEV_UI") == "1":
         app.add_api_route("/dev", dev_console, methods=["GET"], include_in_schema=False)
     install_ops(app, env, now=ops_now, session_max_age=ops_session_max_age)
