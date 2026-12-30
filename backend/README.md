@@ -199,7 +199,7 @@ use a fixture TLE.
 | `AZTARNA_OPS_ALLOWED_EMAILS` | — | Exact operator addresses, comma-separated. Compared lowercased. |
 | `AZTARNA_OPS_PUBLIC_URL` | — | Public base URL used for `redirect_uri`, e.g. `https://aztarna.igarciadelamo.es`. The callback is `${AZTARNA_OPS_PUBLIC_URL}/ops/auth/callback`. |
 | `AZTARNA_OPS_METADATA_URL` | Google discovery | Optional OIDC discovery URL. Point it at the local fake provider for development and tests. |
-| `AZTARNA_IMAGE_SHA` | `unknown` | Optional commit shown by `/ops/api/status`. The deploy does not set it yet, so production reports `unknown`. |
+| `AZTARNA_IMAGE_SHA` | `unknown` locally; commit sha in CI | Baked into the image from the `GIT_SHA` build arg and shown by `/ops/api/status`. Do not set it in `aztarna.env`: that would override the image value with a stale commit. |
 
 All five required `AZTARNA_OPS_*` values must be present and valid. If one is missing or invalid,
 the `/ops` router is not registered at all: `/ops` is a 404 and there is no partial mode or
@@ -211,7 +211,8 @@ A single image built from a multi-stage `Dockerfile`:
 1. **Build stage:** `python:3.13-slim`, with the uv binary copied from `ghcr.io/astral-sh/uv:0.13.9`.
    It runs `uv sync --locked --no-dev` and downloads the `de421.bsp` ephemeris into the image.
 2. **Runtime stage:** `python:3.13-slim` with only `.venv` and the code. Runs as a
-   non-root user, exposes port `8000`, and has a `HEALTHCHECK` on `/health`.
+   non-root user, exposes port `8000`, and has a `HEALTHCHECK` on `/health`. The commit sha is
+   passed as the `GIT_SHA` build arg and exposed as `AZTARNA_IMAGE_SHA` for `/ops/api/status`.
 3. **Command:** `uvicorn aztarna.main:app --host 0.0.0.0 --port 8000 --no-access-log --workers 1`.
    `--no-access-log` enforces the privacy rule that no IP logs are kept (`PRODUCT.md` §3), and
    `--workers 1` is explicit so nobody scales it out by accident (see [Scaling](#scaling)).
@@ -226,7 +227,7 @@ Compose when a second service (e.g. Redis) appears.
 ### CI (`.github/workflows/backend.yml`)
 Runs on PRs and pushes to `main` that touch `backend/`:
 1. **test:** `uv sync --locked`, ephemeris (cached), `make lint`, `make test`.
-2. **image:** builds the Docker image. On `main` it also pushes
+2. **image:** builds the Docker image with `GIT_SHA=${{ github.sha }}`. On `main` it also pushes
    `ghcr.io/igarciadelamo/aztarna-backend:latest` and `:<sha>`.
 
 Deploying is a separate workflow (`.github/workflows/deploy-backend.yml`) so it stays a manual
