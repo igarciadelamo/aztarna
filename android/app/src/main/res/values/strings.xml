@@ -2,4 +2,21 @@
     <string name="app_name">Aztarna</string>
     <string name="home_title">Tonight</string>
     <string name="home_placeholder">The forecast from the server will appear here.</string>
+
+    <string name="action_cancel">Cancel</string>
+
+    <string name="location_title">Where are you?</string>
+    <string name="location_body">Aztarna only needs to know roughly where you are — about 11 km — to check whether the sky above you will be clear.</string>
+    <string name="location_use_device">Use my location</string>
+    <string name="location_locating">Finding your location…</string>
+    <string name="location_choose_city">Choose a city instead</string>
+    <string name="location_permission_denied">Location permission denied. You can still pick a city.</string>
+    <string name="location_provider_disabled">Location is turned off in your device settings.</string>
+    <string name="location_no_signal">We could not find your location.</string>
+
+    <string name="city_picker_title">Choose a city</string>
+    <string name="city_picker_hint">City name</string>
+    <string name="city_picker_search">Search</string>
+    <string name="city_picker_empty">No city matches that name.</string>
+    <string name="city_picker_failed">Could not search right now.</string>
 </resources>

@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Coarse only: ~1-3 km from Wi-Fi and cell towers, no GPS, no background access
+         (PRODUCT.md §7). The city picker is the fallback when this is denied. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+
     <application
         android:name=".AztarnaApplication"
         android:allowBackup="true"
