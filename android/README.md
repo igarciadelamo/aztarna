@@ -7,6 +7,21 @@ One Gradle module (`:app`); the package layout is in [`../PRODUCT.md` §4](../PR
 DataStore, WorkManager, Ktor and kotlinx.serialization are wired up; Home is a placeholder until the
 forecast repository lands.
 
+## Icons
+
+The launcher icon is an adaptive icon: three trails plus an amber star on `#0B1020`.
+
+- `res/mipmap-anydpi-v26/ic_launcher.xml` — the adaptive icon, with a **monochrome** layer for
+  themed icons (Android 13+). It stays in a `-v26` folder because aapt2 rejects `<adaptive-icon>` in
+  an unqualified one, even though `minSdk` is 26; `app/lint.xml` explains why `ObsoleteSdkInt` is
+  ignored there.
+- `res/drawable/ic_launcher_foreground.xml`, `ic_launcher_monochrome.xml` — vector layers, no
+  bitmaps, so there is nothing to export per density.
+- `res/drawable/ic_notification.xml` — the notification small icon, kept by `res/raw/keep.xml` until
+  alerts land (#20).
+- `store/play-store-512.png` and `store/icon-source.svg` — the Play listing asset and the artwork it
+  comes from. Not packaged in the APK.
+
 ## API client
 
 `core/network/` calls the two product endpoints (`PRODUCT.md` §5) and returns `ApiResult<T>`, never
