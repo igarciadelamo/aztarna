@@ -134,63 +134,40 @@ each of these is a choice, not an accident:
 - **Lint is strict** (`warningsAsErrors`) except for the "a newer version exists" checks, which are
   a separate, deliberate change.
 
-## Translating Tip Codes
+## Localizing API codes
 
-Each event in `GET /v1/sky-forecast` carries `tips`, a list of codes ordered most specific first:
+The server never sends text: every human label arrives as a code, and the app turns it into a string
+resource. `core/ui/labels/ApiCodeResources` holds one explicit table per family — `target` (plus
+conjunction bodies), `reason_code`, `condition_code`, `brightness_code`, `height_code`, the 16 compass
+directions and `tips` — and `CodeLabels` exposes them as composables.
 
-```json
-"tips": ["OPPOSITION_BRIGHTEST", "JUPITER_MOONS", "STEADY_LIGHT", "BEST_AT_PEAK_TIME", "NAKED_EYE"]
-```
+Rules that keep this working as the backend grows:
 
-The server never sends text. The app turns each code into a localized string resource.
+- **Unknown codes are skipped, never shown raw.** `targetLabel("COMET")` returns `null` and the screen
+  shows the rest of the event. That is what lets the server add a target or a tip without shipping an
+  app update.
+- **No `Resources.getIdentifier()`.** R8 can strip strings it cannot see referenced, and a typo would
+  only fail at runtime. Every resource is named in the table.
+- **Two locales:** `values/` (English, the base) and `values-es/`. `ApiCodeResourcesTest` resolves
+  every table in both and fails if a resource id is missing or blank.
+- **Conjunctions are built, not enumerated:** the backend emits `<A>_<B>_CONJUNCTION` from
+  `combinations(MOON + BRIGHT_PLANETS)`, so the app maps the six bodies and joins them with
+  `conjunction_format` (`"%1$s and %2$s"` / `"%1$s y %2$s"`). A pair with an unknown body is skipped
+  like any other unknown code.
+- **Never rename or reuse a code.** Older app versions still map the old one: add a new code and stop
+  sending the old one instead.
 
-### 1. String resources
-- **Naming:** each code `FOO_BAR` becomes `tip_foo_bar`, in `res/values/strings.xml` (English) plus
-  `values-es/`.
-- **Source of truth:** the English copy is `TEXT` in
-  [`backend/aztarna/tips.py`](../backend/aztarna/tips.py). Generate ready-to-paste English entries
-  (apostrophes and `&` already escaped for Android):
+### Adding a tip
 
-  ```
-  cd backend && make tips-strings
-  ```
+1. Add the code and its English text in `backend/aztarna/tips.py`, and attach it in `BY_CATEGORY`,
+   `BY_TARGET` or `CONJUNCTION`. Backend tests fail if a used code has no text.
+2. `cd backend && make tips-strings` prints ready-to-paste English entries (apostrophes escaped).
+3. Add them to `values/strings.xml`, translate into `values-es/strings.xml`, and add the entry to
+   `ApiCodeResources.tips`.
+4. Deploying the backend first is safe: apps without the string just skip that code.
 
-  ```xml
-  <string name="tip_jupiter_moons">Steady binoculars reveal Jupiter\'s four largest moons as tiny dots in a line.</string>
-  ```
+### Adding a target, reason or condition
 
-  Translate the same keys into `values-es/strings.xml`.
-
-### 2. Code → resource mapping
-Use an explicit map, **not** `Resources.getIdentifier()`. That call is slow, R8 resource shrinking
-can strip strings it can't see referenced, and typos only fail at runtime.
-
-```kotlin
-private val TIP_STRINGS = mapOf(
-    "DARK_ADAPT" to R.string.tip_dark_adapt,
-    "JUPITER_MOONS" to R.string.tip_jupiter_moons,
-    // … one entry per code in tips.py
-)
-
-@Composable
-fun tipTexts(codes: List<String>, max: Int = 3): List<String> =
-    codes.mapNotNull { TIP_STRINGS[it] }   // unknown codes are skipped
-        .take(max)
-        .map { stringResource(it) }
-```
-
-- **Unknown codes are skipped, never shown raw.** The server can add new tips before an app version
-  knows them, so older apps keep working and just show fewer tips.
-- **Show the first 2–3** if space is tight; the list is already ordered most specific first.
-
-### 3. Adding or changing a tip
-1. Add or edit the code and its English text in `backend/aztarna/tips.py`, then attach it in
-   `BY_CATEGORY`, `BY_TARGET` or `CONJUNCTION`. The backend tests fail if a used code has no text.
-2. Run `make tips-strings`, paste the new entry into `values/strings.xml`, add the `es`
-   translation, and add the entry to `TIP_STRINGS`.
-3. Deploying the backend first is safe: apps without the string just skip that code.
-4. **Never rename or reuse a code.** Older app versions still map the old one. Add a new code and
-   stop sending the old one instead.
-
-The same pattern (explicit map, skip unknown) applies to the other codes in the API: `target`,
-`reason_code`, `condition_code` and the compass `start_direction` / `end_direction`.
+Same shape: add the string in both locales, add the entry to the matching table, and extend
+`ApiCodeResourcesTest`'s expected set. If the backend grows a new family of codes, give it its own
+table rather than a fallback that prints the raw value.

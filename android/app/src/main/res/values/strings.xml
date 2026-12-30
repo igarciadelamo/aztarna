@@ -19,4 +19,108 @@
     <string name="city_picker_search">Search</string>
     <string name="city_picker_empty">No city matches that name.</string>
     <string name="city_picker_failed">Could not search right now.</string>
+
+    <!-- API codes (PRODUCT.md §5). One entry per code the backend can send, in
+         backend/aztarna/sources and backend/aztarna/tips.py. Unknown codes are skipped. -->
+
+    <!-- target -->
+    <string name="target_iss">ISS</string>
+    <string name="target_tiangong">Tiangong</string>
+    <string name="target_full_moon">Full Moon</string>
+    <string name="target_supermoon">Supermoon</string>
+    <string name="target_mars_opposition">Mars at opposition</string>
+    <string name="target_jupiter_opposition">Jupiter at opposition</string>
+    <string name="target_saturn_opposition">Saturn at opposition</string>
+    <string name="target_total_lunar_eclipse">Total lunar eclipse</string>
+    <string name="target_partial_lunar_eclipse">Partial lunar eclipse</string>
+    <string name="target_quadrantids">Quadrantids</string>
+    <string name="target_lyrids">Lyrids</string>
+    <string name="target_eta_aquariids">Eta Aquariids</string>
+    <string name="target_southern_delta_aquariids">Southern Delta Aquariids</string>
+    <string name="target_perseids">Perseids</string>
+    <string name="target_draconids">Draconids</string>
+    <string name="target_orionids">Orionids</string>
+    <string name="target_leonids">Leonids</string>
+    <string name="target_geminids">Geminids</string>
+    <string name="target_ursids">Ursids</string>
+
+    <!-- Bodies, for the "<A>_<B>_CONJUNCTION" targets -->
+    <string name="body_moon">the Moon</string>
+    <string name="body_mercury">Mercury</string>
+    <string name="body_venus">Venus</string>
+    <string name="body_mars">Mars</string>
+    <string name="body_jupiter">Jupiter</string>
+    <string name="body_saturn">Saturn</string>
+    <string name="conjunction_format">%1$s and %2$s</string>
+
+    <!-- reason_code -->
+    <string name="reason_good_conditions">Good conditions</string>
+    <string name="reason_too_cloudy">Too cloudy</string>
+    <string name="reason_weather_unknown">Weather unknown</string>
+    <string name="reason_too_low">Too low in the sky</string>
+    <string name="reason_too_faint">Too faint to see</string>
+    <string name="reason_moon_glare">Drowned out by moonlight</string>
+
+    <!-- condition_code -->
+    <string name="condition_clear">Clear</string>
+    <string name="condition_partly_cloudy">Partly cloudy</string>
+    <string name="condition_overcast">Overcast</string>
+
+    <!-- brightness_code -->
+    <string name="brightness_very_bright">Very bright</string>
+    <string name="brightness_bright">Bright</string>
+    <string name="brightness_visible">Visible</string>
+
+    <!-- height_code -->
+    <string name="height_high">High in the sky</string>
+    <string name="height_mid">Mid sky</string>
+    <string name="height_low">Low on the horizon</string>
+
+    <!-- compass directions, 16-point -->
+    <string name="direction_n">north</string>
+    <string name="direction_nne">north-northeast</string>
+    <string name="direction_ne">northeast</string>
+    <string name="direction_ene">east-northeast</string>
+    <string name="direction_e">east</string>
+    <string name="direction_ese">east-southeast</string>
+    <string name="direction_se">southeast</string>
+    <string name="direction_sse">south-southeast</string>
+    <string name="direction_s">south</string>
+    <string name="direction_ssw">south-southwest</string>
+    <string name="direction_sw">southwest</string>
+    <string name="direction_wsw">west-southwest</string>
+    <string name="direction_w">west</string>
+    <string name="direction_wnw">west-northwest</string>
+    <string name="direction_nw">northwest</string>
+    <string name="direction_nnw">north-northwest</string>
+
+    <!-- tips, generated from `cd backend && make tips-strings`; keep in sync with TEXT there -->
+    <string name="tip_dark_adapt">Give your eyes 15–20 minutes in the dark. Avoid your phone screen, or use red light.</string>
+    <string name="tip_away_from_lights">Find a spot away from street lights with a wide open view of the sky.</string>
+    <string name="tip_naked_eye">No equipment needed: it is visible to the naked eye.</string>
+    <string name="tip_binoculars">Binoculars show much more detail. Rest them on something steady.</string>
+    <string name="tip_best_at_peak_time">It is highest around the peak time: less atmosphere, sharper view.</string>
+    <string name="tip_dress_warm">Dress warmly and bring a blanket or a reclining chair.</string>
+    <string name="tip_photo_tripod">For photos, put your phone on a tripod and use night mode or a long exposure.</string>
+    <string name="tip_arrive_early">Be outside a few minutes early: a pass lasts only a few minutes.</string>
+    <string name="tip_face_start_direction">Face the start direction. It appears there and glides steadily across the sky.</string>
+    <string name="tip_steady_moving_star">It looks like a bright, steady star moving fast. Blinking lights are a plane.</string>
+    <string name="tip_shadow_fade">It may fade out mid-sky as it enters Earth\'s shadow.</string>
+    <string name="tip_photo_trail">A 10–30 second exposure on a tripod captures its trail across the stars.</string>
+    <string name="tip_best_before_dawn">Rates rise after midnight and are best before dawn, when the radiant is high.</string>
+    <string name="tip_look_wide">Lie back and take in as much sky as you can. Meteors appear anywhere, not only at the radiant.</string>
+    <string name="tip_be_patient">Watch for at least 30–60 minutes: meteors come in bursts.</string>
+    <string name="tip_watch_moonrise">Watch it rise: low on the horizon it looks bigger and more orange.</string>
+    <string name="tip_moon_landmark_photo">At moonrise, frame it with a building or landscape for a striking photo.</string>
+    <string name="tip_supermoon_brighter">It is only slightly larger than usual, but noticeably brighter.</string>
+    <string name="tip_eclipse_safe">Lunar eclipses are completely safe to watch with the naked eye.</string>
+    <string name="tip_totality_color">During totality the Moon turns a coppery red.</string>
+    <string name="tip_partial_bite">Watch Earth\'s dark shadow slowly take a “bite” out of the Moon.</string>
+    <string name="tip_steady_light">Planets shine with a steady light; stars twinkle.</string>
+    <string name="tip_opposition_brightest">At opposition the planet is at its closest and brightest of the year, up all night.</string>
+    <string name="tip_jupiter_moons">Steady binoculars reveal Jupiter\'s four largest moons as tiny dots in a line.</string>
+    <string name="tip_saturn_rings">Any small telescope shows Saturn\'s rings.</string>
+    <string name="tip_mars_color">Look for its orange-red color.</string>
+    <string name="tip_conjunction_pair">Look for two bright points very close together; binoculars fit both in one view.</string>
+    <string name="tip_twilight_photo">Great photo after dusk with a landscape in the foreground.</string>
 </resources>
