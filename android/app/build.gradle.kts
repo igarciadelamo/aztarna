@@ -19,6 +19,15 @@ android {
         versionCode = 1
         versionName = "1.0"
 
+        // The production host, final since it is baked into released clients (backend/README.md).
+        // Point a debug build at a local backend with
+        //   ./gradlew assembleDebug -PaztarnaApiBaseUrl=http://10.0.2.2:8000
+        buildConfigField(
+            "String",
+            "API_BASE_URL",
+            "\"${providers.gradleProperty("aztarnaApiBaseUrl").getOrElse("https://aztarna.igarciadelamo.es")}\"",
+        )
+
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -36,6 +45,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     lint {
         warningsAsErrors = true
@@ -77,6 +87,7 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
 
     testImplementation(libs.junit)
+    testImplementation(libs.ktor.client.mock)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)
