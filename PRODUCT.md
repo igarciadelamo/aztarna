@@ -304,5 +304,7 @@ only privacy-by-design behaviour:
 - **Notifications:** declare `POST_NOTIFICATIONS` and explain that alerts are optional; define the
   channel name and behaviour before shipping alerts.
 - **Store listing:** content rating, screenshots, short/full description and the privacy policy link.
+  The 512×512 store icon and the SVG source it comes from are committed under
+  [`android/store/`](android/store/).
 - **Signing and versions:** package name, upload key, monotonically increasing `versionCode`, and the
   backend `MIN_VERSION_CODE` / `LATEST_VERSION_CODE` values kept in sync with each release.

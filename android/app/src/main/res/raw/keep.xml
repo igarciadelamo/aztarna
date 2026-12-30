@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ic_notification is the small icon for the alert notifications (PRODUCT.md §3). It lands here before
+  the code that uses it (#20), so it is declared kept on purpose: otherwise lint flags it as unused
+  and R8 would drop the drawable the day it is referenced only by name.
+-->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="@drawable/ic_notification" />
