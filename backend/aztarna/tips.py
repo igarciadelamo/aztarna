@@ -1,4 +1,4 @@
-"""Static viewing tips. The API sends codes only; the app localizes them (es, eu, en).
+"""Static viewing tips. The API sends codes only; the app localizes them (en, es).
 TEXT is the English source copy for the Android string resources: keep both in sync."""
 
 from aztarna.models import Category, SkyEvent

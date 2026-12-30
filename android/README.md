@@ -48,7 +48,7 @@ The server never sends text. The app turns each code into a localized string res
 
 ### 1. String resources
 - **Naming:** each code `FOO_BAR` becomes `tip_foo_bar`, in `res/values/strings.xml` (English) plus
-  `values-es/` and `values-eu/`.
+  `values-es/`.
 - **Source of truth:** the English copy is `TEXT` in
   [`backend/aztarna/tips.py`](../backend/aztarna/tips.py). Generate ready-to-paste English entries
   (apostrophes and `&` already escaped for Android):
@@ -61,7 +61,7 @@ The server never sends text. The app turns each code into a localized string res
   <string name="tip_jupiter_moons">Steady binoculars reveal Jupiter\'s four largest moons as tiny dots in a line.</string>
   ```
 
-  Translate the same keys into `values-es/strings.xml` and `values-eu/strings.xml`.
+  Translate the same keys into `values-es/strings.xml`.
 
 ### 2. Code → resource mapping
 Use an explicit map, **not** `Resources.getIdentifier()`. That call is slow, R8 resource shrinking
@@ -88,8 +88,8 @@ fun tipTexts(codes: List<String>, max: Int = 3): List<String> =
 ### 3. Adding or changing a tip
 1. Add or edit the code and its English text in `backend/aztarna/tips.py`, then attach it in
    `BY_CATEGORY`, `BY_TARGET` or `CONJUNCTION`. The backend tests fail if a used code has no text.
-2. Run `make tips-strings`, paste the new entry into `values/strings.xml`, add the `es` and `eu`
-   translations, and add the entry to `TIP_STRINGS`.
+2. Run `make tips-strings`, paste the new entry into `values/strings.xml`, add the `es`
+   translation, and add the entry to `TIP_STRINGS`.
 3. Deploying the backend first is safe: apps without the string just skip that code.
 4. **Never rename or reuse a code.** Older app versions still map the old one. Add a new code and
    stop sending the old one instead.

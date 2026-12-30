@@ -78,7 +78,7 @@ advantage (sharing code with the app) disappears with the thin-client principle.
 ### Division of Responsibilities
 1. **Stateless Backend:**
    - Acts as an on-demand computation and weather aggregation layer.
-   - Receives rounded coordinates (`lat`, `lon` rounded to 1 decimal place, ~11 km precision). Returns codes only; the client localizes (`es`, `eu`, `en`).
+   - Receives rounded coordinates (`lat`, `lon` rounded to 1 decimal place, ~11 km precision). Returns codes only; the client localizes (`en`, `es`).
    - Computes orbital passes, cross-references public weather forecasts (e.g., Open-Meteo), returns a compact JSON payload, and does not persist coordinates. **Hosting requirement:** access logs disabled at every layer (reverse proxy, platform), because "no IP logs" depends on the host, not only on our code.
 2. **Android Client (Offline-First):**
    - **DataStore:** Stores user settings and the last known approximate or manual location.
@@ -138,7 +138,7 @@ Dependencies point one way: `feature/*` → `core/*`, and nothing in `core/*` im
     GET /v1/sky-forecast?lat=40.4&lon=-3.7
 
 No `lang` parameter: the API returns codes only and the client localizes them with Android string
-resources (`es`, `eu`, `en`). Each item in `events` is exactly a `NormalizedSkyEvent` (see
+resources (`en`, `es`). Each item in `events` is exactly a `NormalizedSkyEvent` (see
 [`backend/docs/data-pipeline-and-sources.md`](backend/docs/data-pipeline-and-sources.md) §3), so the
 backend has one model end to end.
 
