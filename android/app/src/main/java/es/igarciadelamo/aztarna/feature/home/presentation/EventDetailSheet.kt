@@ -99,6 +99,14 @@ internal fun EventDetailSheet(event: CelestialEventEntity, onDismiss: () -> Unit
                 FactRow(stringResource(R.string.detail_clouds, it))
             }
 
+            SkyDome(
+                event = event,
+                modifier = Modifier
+                    .align(androidx.compose.ui.Alignment.CenterHorizontally)
+                    .padding(vertical = 8.dp),
+                size = 220.dp,
+            )
+
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
             FactRow(

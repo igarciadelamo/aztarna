@@ -102,11 +102,15 @@ coordinates it was computed for, which is what makes "the cache is for another c
   the previous date's night, because a 06:28 pass is the tail of last night. Sections read "Tonight",
   "Tomorrow" or the local date.
 - **Cloudy events are dimmed** and show their `reason_code` instead of brightness/height.
-- **Detail sheet:** facts, cloud cover, the alert time, and the first five tips the app knows.
+- **Sky dome:** drawn on a `Canvas` with the same projection as the dev console (horizon at the rim,
+  zenith at the centre, north up). Satellites get their whole path, interpolated along great circles
+  (`SkyProjection.path`), so a pass near the zenith arcs over the top instead of cutting across;
+  other events get a point at their best view, and a shower marks the radiant.
+- **Detail sheet:** a labelled line per fact, the dome, the alert time and the first five tips.
 - **Notices:** a stale forecast (`now >= valid_until`) and a failed refresh keep the cached list on
   screen with a retry, instead of replacing it with an error page.
 
-Still pending from #17: the sky dome and night-vision mode (#17 part 2 and 3).
+Still pending from #17: night-vision mode.
 
 ## Local database
 
