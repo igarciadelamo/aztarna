@@ -12,6 +12,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import es.igarciadelamo.aztarna.feature.settings.presentation.CityPickerDialog
 import es.igarciadelamo.aztarna.feature.settings.presentation.LocationSetup
 import es.igarciadelamo.aztarna.feature.settings.presentation.LocationViewModel
+import es.igarciadelamo.aztarna.feature.settings.presentation.NightVisionViewModel
 
 /**
  * The single screen of PRODUCT.md §3. Two states own the whole screen: no location yet (nothing can
@@ -25,9 +26,11 @@ fun HomeScreen(
     modifier: Modifier = Modifier,
     locationViewModel: LocationViewModel = hiltViewModel(),
     homeViewModel: HomeViewModel = hiltViewModel(),
+    nightVisionViewModel: NightVisionViewModel = hiltViewModel(),
 ) {
     val location by locationViewModel.state.collectAsStateWithLifecycle()
     val state by homeViewModel.state.collectAsStateWithLifecycle()
+    val nightVision by nightVisionViewModel.enabled.collectAsStateWithLifecycle()
 
     Scaffold(modifier = modifier.fillMaxSize()) { insets ->
         Box(
@@ -44,7 +47,12 @@ fun HomeScreen(
                     onChooseCity = locationViewModel::openCityPicker,
                 )
             } else {
-                HomeContent(state = state, onRefresh = homeViewModel::refresh)
+                HomeContent(
+                    state = state,
+                    onRefresh = homeViewModel::refresh,
+                    nightVision = nightVision,
+                    onToggleNightVision = nightVisionViewModel::toggle,
+                )
             }
         }
     }

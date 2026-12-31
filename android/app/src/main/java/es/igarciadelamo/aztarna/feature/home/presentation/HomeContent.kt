@@ -36,6 +36,8 @@ import java.time.ZoneId
 internal fun HomeContent(
     state: HomeUiState,
     onRefresh: () -> Unit,
+    nightVision: Boolean,
+    onToggleNightVision: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var selected by remember { mutableStateOf<CelestialEventEntity?>(null) }
@@ -53,6 +55,8 @@ internal fun HomeContent(
                     notice = Notice.RefreshFailed,
                     onRefresh = onRefresh,
                     onSelect = { selected = it },
+                    nightVision = nightVision,
+                    onToggleNightVision = onToggleNightVision,
                     modifier = modifier,
                 )
             }
@@ -63,6 +67,8 @@ internal fun HomeContent(
             notice = if (state.stale) Notice.Stale else null,
             onRefresh = onRefresh,
             onSelect = { selected = it },
+            nightVision = nightVision,
+            onToggleNightVision = onToggleNightVision,
             modifier = modifier,
         )
     }
@@ -78,6 +84,8 @@ private fun ForecastList(
     notice: Notice?,
     onRefresh: () -> Unit,
     onSelect: (CelestialEventEntity) -> Unit,
+    nightVision: Boolean,
+    onToggleNightVision: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val zone = remember(forecast.events) { ZoneId.systemDefault() }
@@ -88,6 +96,21 @@ private fun ForecastList(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TextButton(onClick = onToggleNightVision) {
+                    Text(
+                        stringResource(
+                            if (nightVision) R.string.night_vision_on else R.string.night_vision_off,
+                        ),
+                    )
+                }
+            }
+        }
+
         item { HeroCard(forecast) }
 
         if (notice != null) {

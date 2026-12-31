@@ -219,5 +219,9 @@ class ForecastRepositoryTest {
         override suspend fun setLocation(location: SavedLocation) {
             flow.value = location
         }
+
+        override val nightVision: Flow<Boolean> = MutableStateFlow(false)
+
+        override suspend fun setNightVision(enabled: Boolean) = Unit
     }
 }

@@ -24,10 +24,32 @@ private val DarkColors = darkColorScheme(
     outline = Outline,
 )
 
+/** Red-only scheme for night vision: same layout, no blue or green light to ruin dark adaptation. */
+private val NightVisionColors = darkColorScheme(
+    primary = EmberPrimary,
+    onPrimary = OnEmber,
+    primaryContainer = EmberContainer,
+    onPrimaryContainer = OnEmberContainer,
+    secondary = EmberSecondary,
+    onSecondary = OnEmber,
+    tertiary = EmberOnSurfaceVariant,
+    onTertiary = DarkRedBackground,
+    background = DarkRedBackground,
+    onBackground = EmberOnSurface,
+    surface = DarkRedSurface,
+    onSurface = EmberOnSurface,
+    surfaceVariant = DarkRedSurfaceVariant,
+    onSurfaceVariant = EmberOnSurfaceVariant,
+    outline = EmberOutline,
+)
+
 @Composable
-fun AztarnaTheme(content: @Composable () -> Unit) {
+fun AztarnaTheme(
+    nightVision: Boolean = false,
+    content: @Composable () -> Unit,
+) {
     MaterialTheme(
-        colorScheme = DarkColors,
+        colorScheme = if (nightVision) NightVisionColors else DarkColors,
         typography = Typography,
         content = content,
     )

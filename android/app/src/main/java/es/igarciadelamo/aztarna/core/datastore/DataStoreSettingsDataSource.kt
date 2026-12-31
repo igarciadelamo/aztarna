@@ -3,6 +3,7 @@ package es.igarciadelamo.aztarna.core.datastore
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -30,6 +31,14 @@ class DataStoreSettingsDataSource @Inject constructor(
         }
     }
 
+    override val nightVision: Flow<Boolean> = context.settingsDataStore.data.map { preferences ->
+        preferences[Keys.NIGHT_VISION] ?: false
+    }
+
+    override suspend fun setNightVision(enabled: Boolean) {
+        context.settingsDataStore.edit { preferences -> preferences[Keys.NIGHT_VISION] = enabled }
+    }
+
     override suspend fun setLocation(location: SavedLocation) {
         // Rounded here as well as in SavedLocation.of(): whatever path produced the value, the disk
         // never holds an exact position.
@@ -49,5 +58,6 @@ class DataStoreSettingsDataSource @Inject constructor(
         val LATITUDE = doublePreferencesKey("location_latitude")
         val LONGITUDE = doublePreferencesKey("location_longitude")
         val LABEL = stringPreferencesKey("location_label")
+        val NIGHT_VISION = booleanPreferencesKey("night_vision")
     }
 }

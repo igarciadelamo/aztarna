@@ -109,8 +109,10 @@ coordinates it was computed for, which is what makes "the cache is for another c
 - **Detail sheet:** a labelled line per fact, the dome, the alert time and the first five tips.
 - **Notices:** a stale forecast (`now >= valid_until`) and a failed refresh keep the cached list on
   screen with a retry, instead of replacing it with an error page.
-
-Still pending from #17: night-vision mode.
+- **Night vision:** a toggle that repaints the whole UI in dim red (`AztarnaTheme(nightVision = …)`)
+  to spare the eyes' dark adaptation. The palette mirrors the dev console's red mode, the switch is
+  remembered in DataStore, and the theme is applied in `MainActivity`, above the screen, so every
+  surface follows it — including the dome's marker.
 
 ## Local database
 
