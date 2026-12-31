@@ -398,4 +398,4 @@ add it when we release often enough to need it.
   If they've drifted, refit `TRACKED` in `sources/satellites.py` and update the test reference.
 
 **App (one-off):**
-- [ ] About screen shows "Weather data by Open-Meteo.com" (CC BY 4.0 requirement).
+- [x] About screen shows "Weather data by Open-Meteo.com" (CC BY 4.0 requirement).

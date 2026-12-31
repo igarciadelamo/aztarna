@@ -33,6 +33,9 @@
 - **App Home Experience:** Clean, single-screen Material 3 interface displaying:
   - **Tonight's Hero Card:** Highlights the top worthwhile event or displays an honest rest state (*"Overcast sky or no notable events tonight"*).
   - **Upcoming Agenda:** Minimalist chronological list for the next 3–5 days with visibility indicators.
+  - **Brand bar:** the launcher mark and the wordmark, with one action: About.
+  - **About:** says what the app does with your data and credits Open-Meteo, Skyfield and CelesTrak
+    (the CC BY 4.0 requirement).
 - **Location & Privacy:** Relies on approximate location (`ACCESS_COARSE_LOCATION`) with a manual city selector fallback. Coordinates are rounded to 1 decimal (~11 km) before leaving the device. The backend forwards them only to the weather provider, keeps them only in an in-memory cache with a TTL, and never writes them to disk or logs.
 - **Monetization:** 100% ad-free (no AdMob or third-party tracking SDKs).
 

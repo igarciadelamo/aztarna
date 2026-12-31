@@ -1,20 +1,29 @@
 package es.igarciadelamo.aztarna.feature.home.presentation
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.intl.Locale as ComposeLocale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -41,13 +50,21 @@ internal fun HeroCard(forecast: Forecast, modifier: Modifier = Modifier) {
 
     Card(
         modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        ),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
     ) {
         Column(
-            modifier = Modifier.padding(20.dp),
+            modifier = Modifier
+                // A slow fall from the night-blue container to the page background: depth without
+                // adding a colour, so the card keeps reading as a sky.
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.primaryContainer,
+                            MaterialTheme.colorScheme.surface,
+                        ),
+                    ),
+                )
+                .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             conditionLabel(forecast.cache.conditionCode)?.let { condition ->
@@ -160,7 +177,17 @@ internal fun CountdownText(
         now <= event.windowEnd -> stringResource(R.string.countdown_now)
         else -> stringResource(R.string.countdown_over)
     }
-    Text(text = text, style = style, color = MaterialTheme.colorScheme.primary)
+    Surface(
+        color = MaterialTheme.colorScheme.secondary,
+        contentColor = MaterialTheme.colorScheme.onSecondary,
+        shape = RoundedCornerShape(percent = 50),
+    ) {
+        Text(
+            text = text,
+            style = style,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+        )
+    }
 }
 
 /** Night heading: "Tonight", "Tomorrow", or the local date for anything further out. */
@@ -173,10 +200,13 @@ internal fun NightHeader(zone: ZoneId, date: java.time.LocalDate) {
         else -> ForecastFormat.date(date, ComposeLocale.current.platformLocale)
     }
     Text(
-        text = label,
-        style = MaterialTheme.typography.titleSmall,
+        text = label.uppercase(java.util.Locale.ROOT),
+        style = MaterialTheme.typography.labelMedium.copy(
+            letterSpacing = 1.6.sp,
+            fontWeight = FontWeight.SemiBold,
+        ),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 8.dp),
+        modifier = Modifier.padding(top = 12.dp, start = 4.dp),
     )
 }
 
@@ -198,6 +228,16 @@ internal fun AgendaRow(event: CelestialEventEntity, onClick: () -> Unit) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .background(categoryColor(event.category), CircleShape),
+                )
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = targetLabel(event.target) ?: event.target,
@@ -219,6 +259,7 @@ internal fun AgendaRow(event: CelestialEventEntity, onClick: () -> Unit) {
                     )
                 }
             }
+            }
             Text(
                 text = rememberTimeText(event.windowStart),
                 style = MaterialTheme.typography.bodyLarge,
@@ -226,4 +267,17 @@ internal fun AgendaRow(event: CelestialEventEntity, onClick: () -> Unit) {
             )
         }
     }
+}
+
+/**
+ * A muted colour per family, so the agenda is scannable before it is read: satellites blue, meteor
+ * showers amber (same cue as the countdown), the Moon white, planets teal, eclipses copper.
+ */
+private fun categoryColor(category: String): Color = when (category) {
+    "SATELLITE" -> Color(0xFF9CC2FF)
+    "METEOR_SHOWER" -> Color(0xFFFFC46B)
+    "MOON" -> Color(0xFFE6EAF2)
+    "PLANET" -> Color(0xFF8FD8C8)
+    "ECLIPSE" -> Color(0xFFFF9E80)
+    else -> Color(0xFFB3BCCC)
 }
