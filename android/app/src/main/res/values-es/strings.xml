@@ -146,4 +146,9 @@
     <string name="detail_alert">Aviso a las %1$s</string>
     <string name="detail_no_alert">Sin aviso: este evento no merece la pena.</string>
     <string name="detail_tips_title">Consejos</string>
+    <string name="detail_window">Visible de %1$s a %2$s</string>
+    <string name="detail_appears">Aparece por el %1$s</string>
+    <string name="detail_highest">Más alto hacia el %1$s</string>
+    <string name="detail_look">Mira al %1$s</string>
+    <string name="detail_elevation">Hasta %1$d° sobre el horizonte</string>
 </resources>

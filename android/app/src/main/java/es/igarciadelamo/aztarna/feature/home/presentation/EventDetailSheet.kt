@@ -28,8 +28,8 @@ import es.igarciadelamo.aztarna.core.ui.labels.tipLabels
 import kotlin.math.roundToInt
 
 /**
- * The detail sheet: everything the API already decided, plus the tips, which are codes the app
- * localizes. No numbers are calculated here.
+ * The detail sheet: one labelled line per fact, because the compact card line repeats values and
+ * leaves the reader guessing which direction is which (it appears in the west and peaks south-west).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -69,40 +69,42 @@ internal fun EventDetailSheet(event: CelestialEventEntity, onDismiss: () -> Unit
                 text = stringResource(R.string.detail_facts_title),
                 style = MaterialTheme.typography.titleSmall,
             )
-            Text(
-                text = factsLine(event),
-                style = MaterialTheme.typography.bodyMedium,
+
+            FactRow(
+                stringResource(
+                    R.string.detail_window,
+                    rememberTimeText(event.windowStart),
+                    rememberTimeText(event.windowEnd),
+                ),
             )
-            Text(
-                text = stringResource(R.string.detail_peak, rememberTimeText(event.peakTime)),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            event.cloudCoverPercent?.let { cloud ->
-                Text(
-                    text = stringResource(R.string.detail_clouds, cloud),
-                    style = MaterialTheme.typography.bodyMedium,
+            FactRow(stringResource(R.string.detail_peak, rememberTimeText(event.peakTime)))
+
+            // Satellites have a path: where it appears and where it peaks are different facts.
+            directionLabel(event.startDirection)?.let {
+                FactRow(stringResource(R.string.detail_appears, it))
+            }
+            directionLabel(event.peakDirection)?.let {
+                FactRow(
+                    if (event.startDirection != null) {
+                        stringResource(R.string.detail_highest, it)
+                    } else {
+                        stringResource(R.string.detail_look, it)
+                    },
                 )
             }
-            val direction = event.peakDirection ?: event.endDirection
-            directionLabel(direction)?.let {
-                Text(
-                    text = stringResource(R.string.fact_direction, it),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+            event.maxElevationDeg?.let {
+                FactRow(stringResource(R.string.detail_elevation, it.roundToInt()))
             }
-            event.maxElevationDeg?.let { elevation ->
-                Text(
-                    text = stringResource(R.string.fact_elevation, elevation.roundToInt()),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+            event.cloudCoverPercent?.let {
+                FactRow(stringResource(R.string.detail_clouds, it))
             }
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
-            Text(
-                text = event.notifyAt?.let { stringResource(R.string.detail_alert, rememberTimeText(it)) }
+            FactRow(
+                event.notifyAt
+                    ?.let { stringResource(R.string.detail_alert, rememberTimeText(it)) }
                     ?: stringResource(R.string.detail_no_alert),
-                style = MaterialTheme.typography.bodyMedium,
             )
 
             val tips = tipLabels(event.tipCodes, max = 5)
@@ -112,13 +114,13 @@ internal fun EventDetailSheet(event: CelestialEventEntity, onDismiss: () -> Unit
                     text = stringResource(R.string.detail_tips_title),
                     style = MaterialTheme.typography.titleSmall,
                 )
-                tips.forEach { tip ->
-                    Text(
-                        text = "• $tip",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
+                tips.forEach { tip -> FactRow("• $tip") }
             }
         }
     }
+}
+
+@Composable
+private fun FactRow(text: String) {
+    Text(text = text, style = MaterialTheme.typography.bodyMedium)
 }
