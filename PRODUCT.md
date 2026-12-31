@@ -120,6 +120,7 @@ and formatting (time zone, grouping by night, localized strings) lives in the pr
     │   ├── database/       # Room database, Entities, DAOs, Mappers
     │   ├── datastore/      # User preferences & approximate location storage
     │   ├── workers/        # WorkManager sync & AlarmManager/BroadcastReceivers
+    │   ├── update/         # Play In-App Updates: the flows the version gate starts
     │   └── ui/             # Shared Material 3 theme, dark sky palette & components
     │
     ├── feature/home/
@@ -237,7 +238,7 @@ force or suggest updates without shipping code.
   - `NONE` otherwise.
 - Both values are also returned, so the app can show them on the About screen.
 - **When it is called:** on every app start (foreground) and before each background sync. If `FORCE_UPDATE` comes back during a sync, the sync stops and no alerts are scheduled.
-- **Offline:** the last response is cached in DataStore. If the check fails, the app uses the cached `action`, and with no cache it uses `NONE`, so a network failure never locks a user out.
+- **Offline:** the last response is cached in DataStore. If the check fails, the app uses the cached `action`, and with no cache it uses `NONE`, so a network failure never locks a user out. The cache also records the `versionCode` it was computed for: after an in-app update the installed code has changed, so the cached `min`/`latest` thresholds are applied to the installed code instead of repeating a `FORCE_UPDATE` that the user already obeyed.
 - **Errors:** `400` with `{"error": "INVALID_VERSION_CODE"}` when `version_code` is missing or not a positive integer.
 
 ---

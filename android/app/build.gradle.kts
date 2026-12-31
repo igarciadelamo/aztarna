@@ -97,6 +97,9 @@ dependencies {
     implementation(libs.ktor.serialization.kotlinx.json)
     implementation(libs.kotlinx.serialization.json)
 
+    // The version gate's IMMEDIATE / FLEXIBLE flows (PRODUCT.md §5)
+    implementation(libs.play.app.update.ktx)
+
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)

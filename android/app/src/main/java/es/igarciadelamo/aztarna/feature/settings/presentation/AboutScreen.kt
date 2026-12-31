@@ -28,11 +28,15 @@ import es.igarciadelamo.aztarna.R
  * About, reachable from the brand bar. What Play needs at a glance: what the app is, what it does
  * with your data, who provides the weather, and which version you are running.
  *
- * The `min`/`latest` version codes from `/v1/app-version` belong to #14; this screen shows the
- * installed version, which is what a user needs for a bug report.
+ * [latestVersionCode] and [minVersionCode] are the newest and oldest versions the server knows
+ * (`/v1/app-version`, PRODUCT.md §5). They are null until the first check succeeds.
  */
 @Composable
-fun AboutScreen(modifier: Modifier = Modifier) {
+fun AboutScreen(
+    modifier: Modifier = Modifier,
+    latestVersionCode: Int? = null,
+    minVersionCode: Int? = null,
+) {
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -73,6 +77,20 @@ fun AboutScreen(modifier: Modifier = Modifier) {
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            latestVersionCode?.let { latest ->
+                Text(
+                    text = stringResource(R.string.about_version_latest, latest),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            minVersionCode?.let { min ->
+                Text(
+                    text = stringResource(R.string.about_version_min, min),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
 
         HorizontalDivider(modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
