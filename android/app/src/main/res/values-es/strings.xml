@@ -151,4 +151,14 @@
     <string name="detail_highest">Más alto hacia el %1$s</string>
     <string name="detail_look">Mira al %1$s</string>
     <string name="detail_elevation">Hasta %1$d° sobre el horizonte</string>
+    <string name="dome_north">N</string>
+    <string name="dome_east">E</string>
+    <string name="dome_south">S</string>
+    <string name="dome_west">O</string>
+    <string name="dome_start">inicio</string>
+    <string name="dome_best_view">mejor vista</string>
+    <string name="dome_radiant">radiante</string>
+    <string name="dome_path_description">Trayectoria desde el %1$s hasta el %2$s, con el máximo a %3$d°</string>
+    <string name="dome_point_description">Mejor vista hacia el %1$s, %2$d°</string>
+    <string name="dome_radiant_description">Radiante hacia el %1$s, %2$d°</string>
 </resources>
