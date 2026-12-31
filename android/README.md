@@ -110,9 +110,11 @@ coordinates it was computed for, which is what makes "the cache is for another c
 - **Notices:** a stale forecast (`now >= valid_until`) and a failed refresh keep the cached list on
   screen with a retry, instead of replacing it with an error page.
 - **Night vision:** a toggle that repaints the whole UI in dim red (`AztarnaTheme(nightVision = …)`)
-  to spare the eyes' dark adaptation. The palette mirrors the dev console's red mode, the switch is
-  remembered in DataStore, and the theme is applied in `MainActivity`, above the screen, so every
-  surface follows it — including the dome's marker.
+  to spare the eyes' dark adaptation. It is deliberately *dimmer and less saturated* than the dev
+  console's red mode: near-black surfaces, one brick-red ink, no card painted in colour and no bright
+  accent, because the console is a small page on a laptop and this is a large screen in the dark.
+  The switch is remembered in DataStore, and the theme is applied in `MainActivity`, above the
+  screen, so every surface follows it — including the dome's marker.
 
 ## Local database
 

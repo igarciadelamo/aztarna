@@ -17,17 +17,17 @@ val Amber = Color(0xFFFFC46B)
 val OnAmber = Color(0xFF2A1A00)
 val Outline = Color(0xFF54606F)
 
-// Night vision: one red channel, as dim as it stays readable, matching the dev console's palette
-// (backend/aztarna/dev.html). Red preserves the eyes' dark adaptation, so a glance at the phone does
-// not throw away twenty minutes of it.
+// Night vision: near-black surfaces and one desaturated red, dim enough to read in the dark without
+// throwing away the eyes' adaptation. The point is low luminance, not a red version of the normal
+// theme: no card painted in colour, no bright accent, nothing that glows against a black sky.
 val DarkRedBackground = Color(0xFF000000)
-val DarkRedSurface = Color(0xFF0D0000)
-val DarkRedSurfaceVariant = Color(0xFF160000)
-val EmberPrimary = Color(0xFFFF4A3A)
+val DarkRedSurface = Color(0xFF0A0404)
+val DarkRedSurfaceVariant = Color(0xFF140707)
+val EmberPrimary = Color(0xFFC05A48)
 val OnEmber = Color(0xFF000000)
-val EmberContainer = Color(0xFF1C0605)
-val OnEmberContainer = Color(0xFFE04A38)
-val EmberSecondary = Color(0xFFFF4A3A)
-val EmberOnSurface = Color(0xFFE04A38)
-val EmberOnSurfaceVariant = Color(0xFFA33326)
-val EmberOutline = Color(0xFF3A0A0A)
+val EmberContainer = Color(0xFF0A0404)
+val OnEmberContainer = Color(0xFFB05445)
+val EmberSecondary = Color(0xFFC05A48)
+val EmberOnSurface = Color(0xFFB05445)
+val EmberOnSurfaceVariant = Color(0xFF7E3A2E)
+val EmberOutline = Color(0xFF2A0D0A)
