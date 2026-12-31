@@ -13,4 +13,8 @@ object DataStoreModule {
     @Provides
     @Singleton
     fun settingsDataSource(impl: DataStoreSettingsDataSource): SettingsDataSource = impl
+
+    @Provides
+    @Singleton
+    fun appVersionCache(impl: DataStoreAppVersionCache): AppVersionCache = impl
 }

@@ -69,6 +69,26 @@ The base URL comes from `BuildConfig.API_BASE_URL`. Point a debug build at a loc
 Tests parse `app/src/test/resources/fixtures/`, which holds real responses captured from production;
 one case injects unknown fields and an unknown category to keep the tolerant-parsing promise honest.
 
+## Version gate
+
+`core/data/VersionGate` is `PRODUCT.md` §5: `/v1/app-version` is called on every foreground start
+(`LifecycleEventEffect(ON_START)` in `HomeScreen`) and, from #19 on, before each background sync.
+
+| `action` | Screen |
+|---|---|
+| `FORCE_UPDATE` | `UpdateRequiredScreen` replaces the whole app. Play's `IMMEDIATE` flow starts by itself, and a button restarts it. |
+| `SUGGEST_UPDATE` | A dismissible notice above Home; "Update" starts the `FLEXIBLE` flow. |
+| `NONE` | Nothing. |
+
+- The answer is cached in its own DataStore (`core/datastore`). A failed check repeats the cached
+  answer, and with no cache the action is `NONE`, so being offline never locks anyone out.
+- The cache records the `versionCode` it was computed for. An app that updated while offline is not
+  blocked again: the cached `min`/`latest` thresholds are applied to the installed code.
+- In-App Updates only work for an install from Play. Debug builds and emulators without Play fall
+  back to opening the listing, so the forced screen always has a way forward.
+- About shows the `latest` and `min` version codes the server knows, under the installed version.
+  `VersionGateTest` covers the three actions, the cache fallback and the update-while-offline case.
+
 ## Offline-first
 
 `core/data/ForecastRepository` owns the rules, Room is the source of truth, and the screen only
