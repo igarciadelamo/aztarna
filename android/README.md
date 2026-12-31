@@ -94,6 +94,11 @@ coordinates it was computed for, which is what makes "the cache is for another c
 
 `feature/home/presentation` renders what the server decided; it computes nothing.
 
+The screen has a **brand bar** (`core/ui/AztarnaTopBar`): the launcher mark, the wordmark and one
+action, About. About is a real screen, not a dialog — name, version, the privacy line and the
+Open-Meteo/Skyfield credits that Play asks for. There is no navigation library: one `enum` + a
+`BackHandler` is enough until a second destination exists.
+
 - **Hero card:** the event `tonight.highlight_event_id` points at — target, brightness/height labels,
   the window, peak elevation, where to look and a live countdown. When the highlight is `null` it
   shows the honest rest state with `condition_code` and the next clear chance from
@@ -109,6 +114,9 @@ coordinates it was computed for, which is what makes "the cache is for another c
 - **Detail sheet:** a labelled line per fact, the dome, the alert time and the first five tips.
 - **Notices:** a stale forecast (`now >= valid_until`) and a failed refresh keep the cached list on
   screen with a retry, instead of replacing it with an error page.
+- **Rhythm:** the hero carries a slow gradient and the countdown is an amber pill (the "go outside"
+  cue); agenda sections are uppercase with tracking, and each row starts with a per-category dot —
+  satellites blue, showers amber, the Moon white, planets teal, eclipses copper.
 
 Still pending from #17: night-vision mode.
 

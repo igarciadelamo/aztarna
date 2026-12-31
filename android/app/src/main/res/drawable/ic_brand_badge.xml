@@ -1,0 +1,39 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="28dp"
+    android:height="28dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- The launcher mark inside a soft ring, so it still reads as an app icon at 28 dp. -->
+    <path
+        android:fillColor="#101A2E"
+        android:pathData="M54,2A52,52 0 1,1 53.99,2Z"
+        android:strokeColor="#2B3A55"
+        android:strokeWidth="3" />
+    <group
+        android:translateX="18"
+        android:translateY="18"
+        android:scaleX="0.72"
+        android:scaleY="0.72">
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M39.4,59.6A12.5,12.5 0 1,1 62.3,55.4"
+            android:strokeColor="#8FB4FF"
+            android:strokeLineCap="round"
+            android:strokeWidth="6" />
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M29.3,64.1A23.5,23.5 0 0,1 70.7,41.9"
+            android:strokeColor="#8FB4FF"
+            android:strokeLineCap="round"
+            android:strokeWidth="6" />
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M23.0,75.3A35,35 0 1,1 84.0,61.3"
+            android:strokeColor="#8FB4FF"
+            android:strokeLineCap="round"
+            android:strokeWidth="6" />
+        <path
+            android:fillColor="#FFD27A"
+            android:pathData="M50,45.5Q51.1,51.9 57.5,53Q51.1,54.1 50,60.5Q48.9,54.1 42.5,53Q48.9,51.9 50,45.5Z" />
+    </group>
+</vector>
