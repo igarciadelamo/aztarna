@@ -154,4 +154,9 @@
     <string name="detail_alert">Alert at %1$s</string>
     <string name="detail_no_alert">No alert: this event is not worth going out for.</string>
     <string name="detail_tips_title">Tips</string>
+    <string name="detail_window">Visible %1$s – %2$s</string>
+    <string name="detail_appears">Appears in the %1$s</string>
+    <string name="detail_highest">Highest towards the %1$s</string>
+    <string name="detail_look">Look %1$s</string>
+    <string name="detail_elevation">Up to %1$d° above the horizon</string>
 </resources>

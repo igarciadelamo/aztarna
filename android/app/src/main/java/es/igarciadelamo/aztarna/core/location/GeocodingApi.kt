@@ -23,8 +23,13 @@ data class CityDto(
     val country: String? = null,
     @SerialName("admin1") val region: String? = null,
 ) {
-    /** "Bilbao, Bizkaia, Spain" — the label stored next to the coordinates. */
-    fun label(): String = listOfNotNull(name, region, country).joinToString(", ")
+    /**
+     * "Bilbao, Bizkaia, Spain" — the label stored next to the coordinates. Repeated parts are
+     * dropped: Open-Meteo answers "Madrid, Madrid, Spain" for the city inside its own region.
+     */
+    fun label(): String = listOfNotNull(name, region, country)
+        .distinctBy { it.lowercase() }
+        .joinToString(", ")
 }
 
 @Serializable
